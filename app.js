@@ -97,7 +97,9 @@ const isMemberUser = u => (u?.email || '').endsWith(MEMBER_DOMAIN);
 const isMember = () => me?.role === 'member';
 const fmtDT = ms => { if (!ms) return ''; const d = new Date(ms); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const fmtD = s => String(s || '').replace(/-/g, '.');
-let loginMode = localStorage.getItem('bm-login-mode') || 'staff';
+// ?mode=member 로 열면 회원 로그인 탭부터 보여요 (천곡점 앱 개인 PT 페이지의 "체형분석 보기" 버튼)
+const URL_MODE = new URLSearchParams(location.search).get('mode');
+let loginMode = (URL_MODE === 'member' || URL_MODE === 'staff') ? URL_MODE : (localStorage.getItem('bm-login-mode') || 'staff');
 const normName = s => String(s || '').replace(/\s/g, '');
 const validPhone = d => /^01\d{8,9}$/.test(digits(d));
 const validPin = p => /^\d{4,6}$/.test(p);
