@@ -1,372 +1,274 @@
-// 비무브짐 천곡점 체형분석기
-const $ = (s, r = document) => r.querySelector(s);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js';
+import * as F from './mp/fb.js';
+import { firebaseConfig } from './firebase-config.js';
+
 const app = $('#app');
-const VIEWS = { front: '정면', side: '옆모습', back: '뒷모습' };
-const VIEW_LR = { front: 'L · R', side: 'F · B', back: 'L · R' };
-const PARTS = { neck: '목·머리', shoulder: '어깨·등', pelvis: '허리·골반', knee: '무릎·다리', foot: '발·발목' };
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-function toast(msg, ms = 2600) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); }
+const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
+let fbApp, auth, db, me = null, trainers = [];
 
-/* ---------------- 저장소 (IndexedDB, 실패 시 메모리) ---------------- */
-const Store = {
-  db: null, mem: new Map(),
-  async open() {
-    try {
-      this.db = await new Promise((ok, no) => {
-        const r = indexedDB.open('bemove-posture', 1);
-        r.onupgradeneeded = () => r.result.createObjectStore('members', { keyPath: 'id' });
-        r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
-      });
-    } catch { this.db = null; toast('이 브라우저에서는 저장이 안 돼요. 창을 닫으면 기록이 사라집니다.', 5000); }
-  },
-  tx(mode) { return this.db.transaction('members', mode).objectStore('members'); },
-  async all() {
-    if (!this.db) return [...this.mem.values()];
-    return new Promise(ok => { const r = this.tx('readonly').getAll(); r.onsuccess = () => ok(r.result || []); r.onerror = () => ok([]); });
-  },
-  async get(id) {
-    if (!this.db) return this.mem.get(id);
-    return new Promise(ok => { const r = this.tx('readonly').get(id); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); });
-  },
-  async put(m) {
-    if (!this.db) { this.mem.set(m.id, m); return; }
-    return new Promise((ok, no) => { const r = this.tx('readwrite').put(m); r.onsuccess = ok; r.onerror = () => no(r.error); });
-  },
-  async del(id) {
-    if (!this.db) { this.mem.delete(id); return; }
-    return new Promise(ok => { const r = this.tx('readwrite').delete(id); r.onsuccess = ok; r.onerror = ok; });
-  }
-};
-const settings = { get(k, d) { try { return localStorage.getItem('bm-' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('bm-' + k, v); } catch { } } };
+/* ---------------- Firebase ---------------- */
+function initFirebase() {
+  const cfg = EMU ? { apiKey: 'demo', authDomain: 'demo-bemove.firebaseapp.com', projectId: 'demo-bemove', appId: 'demo' } : firebaseConfig;
+  if (!cfg || !cfg.apiKey) return false;
+  fbApp = F.initializeApp(cfg);
+  auth = F.getAuth(fbApp);
+  try { db = F.initializeFirestore(fbApp, { localCache: F.persistentLocalCache({ tabManager: F.persistentSingleTabManager() }) }); }
+  catch { db = F.getFirestore(fbApp); }
+  if (EMU) { F.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); F.connectFirestoreEmulator(db, '127.0.0.1', 8080); }
+  return true;
+}
+const D = (...p) => F.doc(db, ...p);
+const isAdmin = () => me?.role === 'admin';
 
-/* ---------------- AI 자세 인식 (MediaPipe Pose) ---------------- */
-let poser = null, poserLoading = null;
-const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
-async function loadPoser(onProgress) {
-  if (poser) return poser;
-  if (poserLoading) return poserLoading;
-  poserLoading = (async () => {
-    let vision, base;
-    try { vision = await import('./mp/vision_bundle.mjs'); base = new URL('./mp/wasm', location.href).href; }
-    catch { vision = await import(CDN + '/vision_bundle.mjs'); base = CDN + '/wasm'; }
-    let buf;
-    const srcs = ['./mp/pose_model.js', 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task'];
-    for (const u of srcs) {
-      try {
-        const res = await fetch(u); if (!res.ok) throw 0;
-        const b64 = u.endsWith('.js');
-        const total = +res.headers.get('content-length') || (b64 ? 12530948 : 9398198);
-        const rd = res.body.getReader(); const chunks = []; let got = 0;
-        for (; ;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; onProgress?.(Math.min(99, Math.round(got / total * 100))); }
-        buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
-        if (b64) { const tx = new TextDecoder().decode(buf); const bin = atob(tx.slice(tx.indexOf('"') + 1, tx.lastIndexOf('"'))); buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); }
-        break;
-      } catch { }
-    }
-    if (!buf) throw new Error('model');
-    const fileset = { wasmLoaderPath: base + '/vision_wasm_internal.js', wasmBinaryPath: base + '/vision_wasm_internal.wasm' };
-    const mk = d => vision.PoseLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetBuffer: buf, delegate: d }, runningMode: 'IMAGE', numPoses: 1, minPoseDetectionConfidence: 0.4 });
-    try { poser = await mk('GPU'); } catch { poser = await mk('CPU'); }
-    return poser;
-  })();
-  try { return await poserLoading; } catch (e) { poserLoading = null; throw e; }
+/* ---------------- 데이터 ---------------- */
+async function loadTrainers() {
+  if (!isAdmin()) { trainers = [me]; return; }
+  const s = await F.getDocs(F.collection(db, 'users'));
+  trainers = s.docs.map(d => ({ uid: d.id, ...d.data() })).sort((a, b) => (a.role === 'admin' ? -1 : 0) - (b.role === 'admin' ? -1 : 0) || a.name.localeCompare(b.name));
 }
-
-// MediaPipe 결과 → 이름 붙은 점 (좌/우는 회원 기준)
-const MP = { nose: 0, ear: [7, 8], sh: [11, 12], hip: [23, 24], knee: [25, 26], ank: [27, 28], heel: [29, 30], toe: [31, 32] };
-function toPoints(lm, view) {
-  const P = i => ({ x: lm[i].x, y: lm[i].y });
-  const pts = {};
-  const pair = (k, a, b) => {
-    let p = [P(a), P(b)].sort((u, v) => u.x - v.x); // 화면 왼쪽부터
-    // 정면: 회원 왼쪽 = 화면 오른쪽 / 뒷모습: 회원 왼쪽 = 화면 왼쪽
-    if (view === 'front') { pts[k + 'L'] = p[1]; pts[k + 'R'] = p[0]; } else { pts[k + 'L'] = p[0]; pts[k + 'R'] = p[1]; }
-  };
-  const avg = (k, a, b) => {
-    const va = lm[a].visibility ?? 1, vb = lm[b].visibility ?? 1, w = va + vb || 1;
-    pts[k] = { x: (lm[a].x * va + lm[b].x * vb) / w, y: (lm[a].y * va + lm[b].y * vb) / w };
-  };
-  if (view === 'side') {
-    pts.nose = P(0);
-    for (const k of ['ear', 'sh', 'hip', 'knee', 'ank', 'heel', 'toe']) avg(k, ...MP[k]);
-  } else {
-    if (view === 'front') pts.nose = P(0);
-    const keys = view === 'front' ? ['ear', 'sh', 'hip', 'knee', 'ank'] : ['ear', 'sh', 'hip', 'knee', 'ank', 'heel'];
-    for (const k of keys) pair(k, ...MP[k]);
-  }
-  return pts;
+const trainerName = id => trainers.find(t => t.uid === id)?.name || '미지정';
+async function listMembers() {
+  const c = F.collection(db, 'members');
+  const s = await F.getDocs(isAdmin() ? c : F.query(c, F.where('trainerId', '==', me.uid)));
+  return s.docs.map(d => ({ ...d.data(), id: d.id }));
 }
-const PT_LABEL = { nose: '코', ear: '귀', sh: '어깨', hip: '골반', knee: '무릎', ank: '발목', heel: '뒤꿈치', toe: '발끝' };
-const ptLabel = k => { const b = k.replace(/[LR]$/, ''); const s = k.endsWith('L') && k !== b ? '왼' : k.endsWith('R') && k !== b ? '오' : ''; return (s ? s + ' ' : '') + (PT_LABEL[b] || k); };
-
-/* ---------------- 지표 정의 ---------------- */
-const ITEMS = {
-  shoulder: { name: '어깨 높이', view: 'front', part: 'shoulder', unit: '°', t: [1.2, 2.5] },
-  pelvis: { name: '골반 높이', view: 'front', part: 'pelvis', unit: '°', t: [1.2, 2.5] },
-  head: { name: '머리 기울기', view: 'front', part: 'neck', unit: '°', t: [2, 4] },
-  shift: { name: '몸 중심 쏠림', view: 'front', part: 'pelvis', unit: '%', t: [4, 8] },
-  kneeL: { name: '왼쪽 무릎 정렬', view: 'front', part: 'knee', unit: '°', t: [4, 8] },
-  kneeR: { name: '오른쪽 무릎 정렬', view: 'front', part: 'knee', unit: '°', t: [4, 8] },
-  fhead: { name: '거북목(머리 앞 쏠림)', view: 'side', part: 'neck', unit: '°', t: [10, 18] },
-  trunk: { name: '상체 앞뒤 기울기', view: 'side', part: 'shoulder', unit: '%', t: [6, 11], signed: true },
-  pfwd: { name: '골반 앞 밀림', view: 'side', part: 'pelvis', unit: '%', t: [7, 12], signed: true },
-  plumb: { name: '귀·발목 수직선', view: 'side', part: 'pelvis', unit: '°', t: [4, 7], signed: true },
-  kflex: { name: '무릎 굽힘', view: 'side', part: 'knee', unit: '°', t: [5, 10], signed: true },
-  scapB: { name: '견갑·어깨 높이(뒤)', view: 'back', part: 'shoulder', unit: '°', t: [1.2, 2.5] },
-  pelvisB: { name: '골반 높이(뒤)', view: 'back', part: 'pelvis', unit: '°', t: [1.2, 2.5] },
-  leanB: { name: '상체 좌우 기울기', view: 'back', part: 'pelvis', unit: '°', t: [2, 4] },
-  heelL: { name: '왼쪽 발뒤꿈치 정렬', view: 'back', part: 'foot', unit: '°', t: [4, 8] },
-  heelR: { name: '오른쪽 발뒤꿈치 정렬', view: 'back', part: 'foot', unit: '°', t: [4, 8] }
-};
-const deg = r => r * 180 / Math.PI;
-const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-const r1 = v => Math.round(v * 10) / 10;
-function tilt(a, b) { return deg(Math.atan2(Math.abs(a.y - b.y), Math.abs(a.x - b.x))); }
-// 무릎이 엉덩이-발목 선에서 벗어난 각도와 방향(+ : 화면 x 양의 방향)
-function kneeDev(h, k, a) {
-  const v1 = { x: h.x - k.x, y: h.y - k.y }, v2 = { x: a.x - k.x, y: a.y - k.y };
-  const ang = deg(Math.acos(Math.max(-1, Math.min(1, (v1.x * v2.x + v1.y * v2.y) / (Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y) || 1)))));
-  const t = (k.y - h.y) / ((a.y - h.y) || 1e-6); const lineX = h.x + (a.x - h.x) * t;
-  return { a: 180 - ang, dir: Math.sign(k.x - lineX) };
-}
-// 점 좌표(0~1)를 픽셀로
-const px = (pts, w, h) => Object.fromEntries(Object.entries(pts).map(([k, p]) => [k, { x: p.x * w, y: p.y * h }]));
-
-function computeView(view, ptsN, w, h) {
-  const p = px(ptsN, w, h), out = {};
-  const side = s => s === 'L' ? '왼쪽' : '오른쪽';
-  if (view === 'front') {
-    const higher = (k) => p[k + 'L'].y < p[k + 'R'].y ? 'L' : 'R';
-    let v = tilt(p.shL, p.shR), s = higher('sh');
-    out.shoulder = { v, desc: `${side(s)} 어깨가 더 높습니다.`, pat: 'shoulderDiff', side: s };
-    v = tilt(p.hipL, p.hipR); s = higher('hip');
-    out.pelvis = { v, desc: `${side(s)} 골반이 더 높습니다.`, pat: 'pelvisDiff', side: s };
-    v = tilt(p.earL, p.earR); s = p.earL.y > p.earR.y ? 'L' : 'R';
-    out.head = { v, desc: v < ITEMS.head.t[0] ? '머리가 똑바로 서 있습니다.' : `머리가 ${side(s)}으로 기울어 있습니다.`, pat: 'headTilt', side: s };
-    const sw = Math.abs(p.shL.x - p.shR.x) || 1, ms = mid(p.shL, p.shR), ma = mid(p.ankL, p.ankR);
-    const d = (ms.x - ma.x) / sw * 100; s = d > 0 ? 'L' : 'R'; // 정면: 화면 오른쪽(+x) = 회원 왼쪽
-    out.shift = { v: Math.abs(d), desc: `상체가 ${side(s)}으로 쏠려 있습니다(어깨 너비 대비).`, pat: 'shift', side: s };
-    for (const S of ['L', 'R']) {
-      const k = kneeDev(p['hip' + S], p['knee' + S], p['ank' + S]);
-      const out_ = S === 'L' ? 1 : -1; // 정면에서 바깥쪽 방향
-      const valgus = k.dir * out_ < 0;
-      out['knee' + S] = { v: k.a, desc: k.a < ITEMS.kneeL.t[0] ? '엉덩이·무릎·발목이 거의 일직선입니다.' : valgus ? '무릎이 안쪽으로 모이는 경향(X다리)이 보입니다.' : '무릎이 바깥으로 벌어지는 경향(O다리)이 보입니다.', pat: valgus ? 'kneeValgus' : 'kneeVarus', side: S };
-    }
-  }
-  if (view === 'side') {
-    const dir = Math.sign(p.toe.x - p.heel.x) || Math.sign(p.nose.x - p.ear.x) || 1; // 앞쪽 방향
-    const fa = deg(Math.atan2((p.ear.x - p.sh.x) * dir, p.sh.y - p.ear.y));
-    out.fhead = { v: Math.max(0, fa), desc: fa < ITEMS.fhead.t[0] ? '귀가 어깨 위에 잘 놓여 있습니다.' : '귀가 어깨보다 앞으로 나와 있습니다. 목·어깨 부담이 커지기 쉬운 자세입니다.', pat: 'fhead' };
-    const tr = (p.sh.x - p.hip.x) * dir / ((p.hip.y - p.sh.y) || 1) * 100;
-    out.trunk = { v: tr, desc: Math.abs(tr) < ITEMS.trunk.t[0] ? '상체가 골반 위에 잘 쌓여 있습니다.' : tr < 0 ? '상체가 골반보다 뒤로 젖혀져 있습니다.' : '상체가 골반보다 앞으로 숙여져 있습니다.', pat: tr < 0 ? 'trunkBack' : 'trunkFwd' };
-    const pf = (p.hip.x - p.ank.x) * dir / ((p.ank.y - p.hip.y) || 1) * 100;
-    out.pfwd = { v: pf, desc: Math.abs(pf) < ITEMS.pfwd.t[0] ? '골반이 발목 위에 잘 놓여 있습니다.' : pf > 0 ? '골반이 발목보다 앞으로 밀려 있습니다.' : '골반이 발목보다 뒤로 빠져 있습니다.', pat: pf > 0 ? 'pelvisFwd' : 'pelvisBack' };
-    const pl = deg(Math.atan2((p.ear.x - p.ank.x) * dir, p.ank.y - p.ear.y));
-    out.plumb = { v: pl, desc: Math.abs(pl) < ITEMS.plumb.t[0] ? '귀와 발목이 거의 수직선 위에 있습니다.' : pl > 0 ? '몸 전체가 앞으로 기울어 있습니다.' : '몸 전체가 뒤로 기울어 있습니다.', pat: 'lean' };
-    const k = kneeDev(p.hip, p.knee, p.ank); const flex = k.dir * dir > 0;
-    out.kflex = { v: flex ? k.a : -k.a, desc: k.a < ITEMS.kflex.t[0] ? '서 있을 때 무릎이 잘 펴져 있습니다.' : flex ? '서 있을 때 무릎이 굽어 있습니다.' : '무릎이 뒤로 젖혀져(과신전) 있습니다.', pat: flex ? 'kneeFlex' : 'kneeHyper' };
-  }
-  if (view === 'back') {
-    const higher = (k) => p[k + 'L'].y < p[k + 'R'].y ? 'L' : 'R';
-    let v = tilt(p.shL, p.shR), s = higher('sh');
-    out.scapB = { v, desc: `뒤에서 볼 때 ${side(s)} 어깨가 더 높습니다.`, pat: 'shoulderDiff', side: s };
-    v = tilt(p.hipL, p.hipR); s = higher('hip');
-    out.pelvisB = { v, desc: `뒤에서 볼 때 ${side(s)} 골반이 더 높습니다.`, pat: 'pelvisDiff', side: s };
-    const ms = mid(p.shL, p.shR), mh = mid(p.hipL, p.hipR);
-    const la = deg(Math.atan2(ms.x - mh.x, mh.y - ms.y)); s = la > 0 ? 'R' : 'L'; // 뒷모습: 화면 오른쪽 = 회원 오른쪽
-    out.leanB = { v: Math.abs(la), desc: Math.abs(la) < ITEMS.leanB.t[0] ? '상체가 골반 위에 곧게 서 있습니다.' : `상체가 ${side(s)}으로 기울어 있습니다.`, pat: 'shift', side: s };
-    for (const S of ['L', 'R']) {
-      const a = p['ank' + S], hl = p['heel' + S];
-      const dx = a.x - hl.x, ang = deg(Math.atan2(Math.abs(dx), (hl.y - a.y) || 1e-6));
-      const toMid = S === 'L' ? 1 : -1; // 뒷모습: 왼발은 화면 왼쪽, 몸 중심은 +x
-      const inward = dx * toMid > 0;
-      out['heel' + S] = { v: ang, desc: ang < ITEMS.heelL.t[0] ? '뒤꿈치가 곧게 서 있습니다.' : inward ? '발뒤꿈치가 안쪽으로 무너지는 경향이 있습니다.' : '발뒤꿈치가 바깥으로 기우는 경향이 있습니다.', pat: inward ? 'heelIn' : 'heelOut', side: S };
-    }
-  }
-  return out;
-}
-
-function status(key, v) { const t = ITEMS[key].t, a = Math.abs(v); return a < t[0] ? 'ok' : a < t[1] ? 'warn' : 'bad'; }
-function itemScore(key, v) {
-  const [t1, t2] = ITEMS[key].t, a = Math.abs(v);
-  if (a <= t1) return 100 - 10 * a / t1;
-  if (a <= t2) return 90 - 30 * (a - t1) / (t2 - t1);
-  return Math.max(15, 60 - 45 * Math.min(1, (a - t2) / t2));
-}
-const ST = { ok: ['정상', 't-ok', 'var(--ok)'], warn: ['주의', 't-warn', 'var(--warn)'], bad: ['위험', 't-bad', 'var(--bad)'] };
-function grade(s) { return s >= 90 ? 'A' : s >= 78 ? 'B' : s >= 62 ? 'C' : 'D'; }
-const GRADE_TXT = { A: '바른 자세 · 지금처럼 유지', B: '가벼운 불균형 · 관리 시작', C: '불균형 뚜렷 · 집중 관리 필요', D: '불균형 심함 · 집중 관리와 전문 상담 권장' };
-const GRADE_COL = { A: 'var(--ok)', B: '#9bd35a', C: 'var(--warn)', D: 'var(--bad)' };
-function strictScore(list) {
-  if (!list.length) return null;
-  const avg = list.reduce((s, i) => s + i.score, 0) / list.length;
-  const pen = list.reduce((s, i) => s + (i.st === 'warn' ? 3 : i.st === 'bad' ? 6 : 0), 0);
-  return Math.max(0, Math.min(100, Math.round(avg - pen)));
-}
-function summarize(test) {
-  const list = [];
-  for (const v of Object.keys(VIEWS)) {
-    const d = test.views[v]; if (!d) continue;
-    const r = computeView(v, d.pts, d.w, d.h);
-    for (const [k, o] of Object.entries(r)) list.push({ key: k, ...ITEMS[k], ...o, st: status(k, o.v), score: itemScore(k, o.v) });
-  }
-  const total = strictScore(list);
-  const byView = Object.fromEntries(Object.keys(VIEWS).map(v => { const l = list.filter(i => i.view === v); const p = l.reduce((s, i) => s + (i.st === 'warn' ? 2 : i.st === 'bad' ? 5 : 0), 0); return [v, l.length ? Math.max(0, Math.round(l.reduce((s, i) => s + i.score, 0) / l.length - p)) : null]; }));
-  const counts = { ok: 0, warn: 0, bad: 0 }; list.forEach(i => counts[i.st]++);
-  const prio = list.filter(i => i.st !== 'ok').map(i => ({ ...i, pct: Math.min(99, Math.round(Math.abs(i.v) / (i.t[1] * 1.3) * 100)) })).sort((a, b) => b.pct - a.pct).slice(0, 3);
-  // 자세 패턴 (같은 패턴은 더 나쁜 상태로 묶음)
-  const pats = new Map();
-  for (const i of list) if (i.st !== 'ok') { const cur = pats.get(i.pat); if (!cur || (cur.st === 'warn' && i.st === 'bad')) pats.set(i.pat, { key: i.pat, st: i.st }); }
-  const patterns = [...pats.values()].filter(p => PAT[p.key]).sort((a, b) => (b.st === 'bad') - (a.st === 'bad'));
-  return { list, total, grade: total == null ? '-' : grade(total), byView, counts, prio, patterns };
-}
-const fmtV = i => (i.signed && i.v > 0 ? '+' : '') + r1(i.v) + i.unit;
-
-/* ---------------- 자세 패턴: 근육·운동 ---------------- */
-const PAT = {
-  heelIn: { t: '발뒤꿈치가 안쪽으로 무너지는 경향', tight: ['비복근', '비골근'], weak: ['후경골근', '발 아치 근육'], eff: '발목이 안쪽으로 꺾이면서 무릎과 골반까지 안쪽으로 돌아가는 연쇄 부담이 생깁니다.', risk: ['족저근막염', '평발 진행', '아킬레스건 부담', '무릎 안쪽 부담'], rel: ['종아리 스트레칭'], str: ['숏풋(발 아치 세우기) 10초 × 10회', '카프 레이즈 15회 × 3세트(발목 정렬 유지)'], hab: ['쿠션·지지력 있는 신발'] },
-  heelOut: { t: '발뒤꿈치가 바깥으로 기우는 경향', tight: ['후경골근', '비복근'], weak: ['비골근'], eff: '체중이 발 바깥쪽으로 실려 발목을 자주 접질릴 수 있습니다.', risk: ['발목 염좌 반복', '발 바깥쪽 통증', 'O다리 경향'], rel: ['종아리·발바닥 마사지볼 1분'], str: ['밴드 발목 바깥으로 밀기 15회 × 3세트', '한 발 서기 30초 × 3세트'], hab: ['신발 바깥쪽 닳음 확인'] },
-  shift: { t: '몸이 한쪽으로 쏠린 자세', tight: ['쏠린 쪽 요방형근'], weak: ['중둔근'], eff: '한쪽 다리로 버티는 습관이 굳어 좌우 근력 차이가 점점 커집니다.', risk: ['한쪽 허리·골반 통증', '한쪽 무릎·발목 부담'], rel: ['옆구리 스트레칭 30초'], str: ['스플릿 스쿼트(약한 쪽 먼저, 같은 횟수)', '한 다리 서기 30초'], hab: ['양발에 체중 고르게 싣고 서기'] },
-  kneeFlex: { t: '서 있을 때 무릎이 굽는 경향', tight: ['햄스트링', '종아리'], weak: ['대퇴사두근', '대둔근'], eff: '무릎 앞쪽에 계속 하중이 걸려 허벅지 앞이 쉽게 지칩니다.', risk: ['무릎 앞쪽 통증', '슬개골 부담', '허리 보상 굽힘'], rel: ['햄스트링·종아리 스트레칭'], str: ['레그 익스텐션 12회 × 3세트', '박스 스쿼트 12회 × 3세트'], hab: ['서 있을 때 무릎 끝까지 펴는 것 의식하기'] },
-  kneeHyper: { t: '무릎이 뒤로 젖혀지는 경향(과신전)', tight: ['대퇴사두근', '비복근'], weak: ['햄스트링', '슬와근'], eff: '무릎 인대와 관절 뒤쪽에 스트레스가 쌓입니다.', risk: ['무릎 뒤쪽 통증', '십자인대 부담', '골반 앞 기울기'], rel: ['허벅지 앞 폼롤러 1분'], str: ['햄스트링 컬 12회 × 3세트', '루마니안 데드리프트 10회 × 3세트'], hab: ['무릎을 잠그고 서지 않기'] },
-  kneeVarus: { t: '무릎 사이가 벌어지는 경향(O다리)', tight: ['대퇴근막장근', '장경인대 주변'], weak: ['내전근'], eff: '체중이 무릎 안쪽 연골에 더 실립니다.', risk: ['무릎 안쪽 관절 부담', '발목 바깥 불안정'], rel: ['허벅지 바깥 폼롤러'], str: ['볼 끼우고 브릿지 15회 × 3세트', '와이드 스쿼트 12회 × 3세트'], hab: ['통증이 있으면 전문 의료진 확인'] },
-  kneeValgus: { t: '무릎이 안쪽으로 모이는 경향(X다리)', tight: ['내전근', '대퇴근막장근'], weak: ['중둔근', '대둔근'], eff: '무릎이 안쪽으로 꺾이며 인대와 슬개골에 비틀림 부담이 생깁니다.', risk: ['무릎 안쪽 통증', '슬개골 통증', '전방십자인대 부상 위험'], rel: ['내전근 스트레칭'], str: ['밴드 클램쉘 15회 × 3세트', '밴드 몬스터 워크 10걸음 × 3세트'], hab: ['스쿼트할 때 무릎이 발끝 방향을 향하게'] },
-  shoulderDiff: { t: '좌우 어깨 높이 차이', tight: ['높은 쪽 상부 승모근', '견갑거근'], weak: ['낮은 쪽 하부 승모근', '전거근'], eff: '한쪽 목·어깨 근육만 계속 긴장해 좌우 피로가 다르게 쌓입니다.', risk: ['한쪽 목·어깨 결림', '긴장성 두통', '차이가 계속되면 척추측만 여부 확인 필요'], rel: ['높은 쪽 목·어깨 옆 스트레칭'], str: ['원암 덤벨 로우 12회 × 3세트(약한 쪽 먼저)', '벽 슬라이드 12회 × 2세트'], hab: ['가방을 한쪽으로만 메지 않기'] },
-  pelvisDiff: { t: '좌우 골반 높이 차이', tight: ['높은 쪽 요방형근'], weak: ['반대쪽 중둔근'], eff: '한쪽 다리와 허리에 체중이 더 실려 좌우 길이와 힘이 달라집니다.', risk: ['허리 통증', '고관절 불편', '한쪽 무릎·발목 부담', '차이가 계속되면 척추측만·다리 길이 차이 확인 필요'], rel: ['옆구리(요방형근) 스트레칭'], str: ['사이드 플랭크 좌우 30초 × 3세트', '밴드 사이드 워크 10걸음 × 3세트', '스텝업 좌우 10회 × 3세트'], hab: ['짝다리·다리 꼬기 줄이기', '차이가 크면 전문 의료진 확인'] },
-  headTilt: { t: '머리가 한쪽으로 기운 자세', tight: ['기운 쪽 흉쇄유돌근', '상부 승모근'], weak: ['반대쪽 목 옆 근육'], eff: '목 옆 근육이 한쪽만 계속 긴장합니다.', risk: ['목 결림', '턱관절 불편', '두통'], rel: ['반대쪽 목 옆 스트레칭 30초'], str: ['턱 당기기(친 턱) 10회 × 3세트'], hab: ['모니터를 정면에 두기'] },
-  fhead: { t: '머리가 앞으로 나온 자세(거북목)', tight: ['후두하근', '흉쇄유돌근', '상부 승모근'], weak: ['심부 목굴곡근', '하부 승모근'], eff: '머리 무게가 앞으로 실려 목 뒤 근육이 계속 버팁니다.', risk: ['목·어깨 통증', '긴장성 두통', '일자목·목디스크 부담'], rel: ['목 뒤·옆 스트레칭 30초', '가슴 앞 스트레칭'], str: ['턱 당기기(친 턱) 10회 × 3세트', '폼롤러 흉추 신전 10회 × 2세트', 'Y-레이즈(하부 승모근) 12회 × 3세트'], hab: ['모니터는 눈높이, 휴대폰은 들어서 보기'] },
-  trunkBack: { t: '상체가 뒤로 젖혀진 자세', tight: ['척추기립근'], weak: ['복직근', '복사근'], eff: '허리 뒤쪽 관절에 압박이 몰립니다.', risk: ['허리 통증', '척추 뒤쪽 관절 부담'], rel: ['무릎 당겨 허리 스트레칭'], str: ['데드버그 좌우 10회 × 3세트', '버드독 좌우 10회 × 3세트'], hab: ['갈비뼈를 골반 위에 쌓는 느낌으로 서기'] },
-  trunkFwd: { t: '상체가 앞으로 숙여진 자세', tight: ['대흉근', '복직근'], weak: ['척추기립근', '중·하부 승모근'], eff: '등이 굽고 어깨가 말리기 쉽습니다.', risk: ['등 통증', '라운드숄더', '호흡이 얕아짐'], rel: ['가슴 스트레칭', '폼롤러 흉추 신전'], str: ['백 익스텐션 12회 × 3세트', '페이스 풀 15회 × 3세트'], hab: ['앉을 때 등받이에 등 붙이기'] },
-  pelvisFwd: { t: '골반이 앞으로 밀린 자세', tight: ['햄스트링'], weak: ['대둔근', '복부 코어'], eff: '골반이 발보다 앞으로 나가며 허리 아래쪽과 고관절 앞에 부담이 갑니다.', risk: ['허리 통증', '고관절 앞쪽 불편', '무릎 과신전 경향'], rel: ['햄스트링 스트레칭'], str: ['힙 브릿지 15회 × 3세트', '플랭크 30~45초 × 3세트'], hab: ['골반을 내밀고 기대어 서지 않기'] },
-  pelvisBack: { t: '골반이 뒤로 빠진 자세', tight: ['고관절 굴곡근'], weak: ['대둔근', '복부 코어'], eff: '엉덩이가 뒤로 빠지며 허리가 과하게 꺾일 수 있습니다.', risk: ['허리 통증', '골반 앞 기울기 경향'], rel: ['고관절 앞 스트레칭(런지 자세)'], str: ['힙 브릿지 15회 × 3세트', '데드버그 10회 × 3세트'], hab: ['엉덩이를 살짝 조이고 서기'] },
-  lean: { t: '몸 전체가 앞뒤로 기운 자세', tight: [], weak: ['복부 코어'], eff: '균형을 잡느라 종아리와 허리가 계속 긴장합니다.', risk: ['종아리 피로', '허리 피로', '균형 저하'], rel: [], str: ['플랭크 30~45초 × 3세트'], hab: ['벽에 기대 바르게 서기 1분 × 3회'] }
-};
-
-/* ---------------- 근육 그림 ---------------- */
-const REG = {
-  front: { neckF: [[60, 44, 6, 4]], chest: [[48, 62, 10, 7], [72, 62, 10, 7]], abs: [[60, 92, 9, 17]], hipF: [[47, 116, 6, 6], [73, 116, 6, 6]], quad: [[47, 148, 7, 20], [73, 148, 7, 20]], adduct: [[55, 142, 3, 13], [65, 142, 3, 13]], shin: [[48, 205, 5, 16], [72, 205, 5, 16]] },
-  back: { trapU: [[47, 46, 10, 5], [73, 46, 10, 5]], trapM: [[51, 70, 7, 10], [69, 70, 7, 10]], erector: [[56, 98, 3.5, 15], [64, 98, 3.5, 15]], glute: [[50, 124, 10, 9], [70, 124, 10, 9]], ham: [[48, 155, 8, 18], [72, 155, 8, 18]], calf: [[48, 202, 7, 14], [72, 202, 7, 14]] }
-};
-const MUS_REG = [['neckF', ['흉쇄유돌근', '심부 목굴곡근', '목 옆']], ['chest', ['대흉근']], ['abs', ['복직근', '복사근', '복부 코어']], ['hipF', ['고관절 굴곡근', '대퇴근막장근', '장경인대']], ['quad', ['대퇴사두근']], ['adduct', ['내전근']], ['shin', ['후경골근', '비골근', '발 아치']], ['trapU', ['상부 승모근', '견갑거근', '후두하근']], ['trapM', ['하부 승모근', '중·하부 승모근', '전거근']], ['erector', ['척추기립근', '요방형근']], ['glute', ['대둔근', '중둔근']], ['ham', ['햄스트링', '슬와근']], ['calf', ['비복근', '종아리']]];
-function bodySvg(side, marks) {
-  const body = `<circle cx="60" cy="20" r="12"/><rect x="55" y="30" width="10" height="10" rx="3"/><path d="M36 44 Q60 36 84 44 L82 128 Q60 134 38 128 Z"/><rect x="22" y="46" width="12" height="70" rx="6" transform="rotate(8 28 46)"/><rect x="86" y="46" width="12" height="70" rx="6" transform="rotate(-8 92 46)"/><rect x="39" y="124" width="18" height="108" rx="8"/><rect x="63" y="124" width="18" height="108" rx="8"/>`;
-  const els = Object.entries(REG[side]).map(([k, es]) => marks[k] ? es.map(([x, y, rx, ry]) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${marks[k] === 'tight' ? '#ef5b5b' : '#5b8def'}" opacity=".9"/>`).join('') : '').join('');
-  return `<svg viewBox="0 0 120 240" width="100%" style="max-width:110px"><g fill="#4a4a4a">${body}</g>${els}</svg>`;
-}
-function muscleMarks(patterns) {
-  const m = {};
-  for (const p of patterns) for (const [kind, arr] of [['weak', PAT[p.key].weak], ['tight', PAT[p.key].tight]])
-    for (const mu of arr) for (const [reg, kws] of MUS_REG) if (kws.some(k => mu.includes(k))) m[reg] = m[reg] === 'tight' ? 'tight' : kind;
-  return m;
-}
-
-/* ---------------- 그리기 ---------------- */
-const BONES = {
-  front: [['earL', 'earR'], ['shL', 'shR'], ['shL', 'hipL'], ['shR', 'hipR'], ['hipL', 'hipR'], ['hipL', 'kneeL'], ['kneeL', 'ankL'], ['hipR', 'kneeR'], ['kneeR', 'ankR']],
-  side: [['ear', 'sh'], ['sh', 'hip'], ['hip', 'knee'], ['knee', 'ank'], ['ank', 'heel'], ['heel', 'toe'], ['ank', 'toe']],
-  back: [['shL', 'shR'], ['shL', 'hipL'], ['shR', 'hipR'], ['hipL', 'hipR'], ['hipL', 'kneeL'], ['kneeL', 'ankL'], ['hipR', 'kneeR'], ['kneeR', 'ankR'], ['ankL', 'heelL'], ['ankR', 'heelR']]
-};
-function drawPose(cv, img, view, pts, opt = {}) {
-  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
-  cv.width = W; cv.height = H;
-  const c = cv.getContext('2d'); c.drawImage(img, 0, 0, W, H);
-  if (!pts) return;
-  const P = k => ({ x: pts[k].x * W, y: pts[k].y * H });
-  const lw = Math.max(2, W / 260);
-  // 기준 수직선
-  let base;
-  if (view === 'side') base = P('ank'); else base = mid(P('ankL'), P('ankR'));
-  c.setLineDash([lw * 4, lw * 3]); c.strokeStyle = '#4fd1ff'; c.lineWidth = lw;
-  c.beginPath(); c.moveTo(base.x, 0); c.lineTo(base.x, H); c.stroke();
-  // 수평 기준선 (어깨/골반)
-  if (view !== 'side') {
-    c.strokeStyle = '#ffffff55';
-    for (const k of ['sh', 'hip']) { const y = Math.min(P(k + 'L').y, P(k + 'R').y); c.beginPath(); c.moveTo(Math.min(P(k + 'L').x, P(k + 'R').x) - W * .06, y); c.lineTo(Math.max(P(k + 'L').x, P(k + 'R').x) + W * .06, y); c.stroke(); }
-  }
-  c.setLineDash([]);
-  c.strokeStyle = '#ffd23f'; c.lineWidth = lw * 1.3; c.lineCap = 'round';
-  for (const [a, b] of BONES[view]) { if (!pts[a] || !pts[b]) continue; const A = P(a), B = P(b); c.beginPath(); c.moveTo(A.x, A.y); c.lineTo(B.x, B.y); c.stroke(); }
-  const r = Math.max(4, W / 110) * (opt.edit ? 1.6 : 1);
-  for (const k of Object.keys(pts)) {
-    if (k === 'nose' && view !== 'side' && !opt.edit) continue;
-    const p = P(k); c.beginPath(); c.arc(p.x, p.y, r, 0, Math.PI * 2);
-    c.fillStyle = k === opt.active ? '#fff' : /L$/.test(k) ? '#f26a2e' : /R$/.test(k) ? '#4cc38a' : '#f26a2e'; c.fill();
-    c.lineWidth = lw * .8; c.strokeStyle = '#000a'; c.stroke();
-    if (opt.edit) { c.font = `600 ${Math.round(r * 2)}px Pretendard,sans-serif`; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = r * .5; const t = ptLabel(k); c.strokeText(t, p.x + r * 1.4, p.y - r); c.fillText(t, p.x + r * 1.4, p.y - r); }
-  }
-}
-const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
-async function fileToData(file, max = 1100) {
-  const url = URL.createObjectURL(file);
+async function loadMember(id) {
   try {
-    const img = await loadImg(url); const s = Math.min(1, max / Math.max(img.width, img.height));
-    const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .85);
-  } finally { URL.revokeObjectURL(url); }
+    const s = await F.getDoc(D('members', id)); if (!s.exists()) return null;
+    const ts = await F.getDocs(F.collection(db, 'members', id, 'tests'));
+    const tests = ts.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.date.localeCompare(b.date) || (a.created || 0) - (b.created || 0));
+    return { ...s.data(), id, tests };
+  } catch (e) { console.error(e); toast('회원 정보를 볼 권한이 없거나 연결이 끊겼어요.'); return null; }
 }
+function memberData(m) { const { id, tests, ...rest } = m; return rest; }
+async function saveMemberInfo(m) { m.updated = Date.now(); await F.setDoc(D('members', m.id), memberData(m)); }
+async function refreshSummary(m) {
+  const last = m.tests[m.tests.length - 1], s = last ? summarize(last) : null;
+  Object.assign(m, { testCount: m.tests.length, lastDate: last?.date || '', lastScore: s?.total ?? null, lastGrade: s?.grade || '', lastPrio: s ? s.prio.map(p => p.name).slice(0, 2) : [], updated: Date.now() });
+  await F.setDoc(D('members', m.id), memberData(m));
+}
+async function addTest(m, t) {
+  t.created = Date.now();
+  const { id: _i, ...body } = t; await F.setDoc(D('members', m.id, 'tests', t.id), body);
+  m.tests.push(t); m.tests.sort((a, b) => a.date.localeCompare(b.date) || (a.created || 0) - (b.created || 0));
+  await refreshSummary(m);
+}
+async function updateTest(m, t) { const { id, ...rest } = t; await F.setDoc(D('members', m.id, 'tests', t.id), rest); }
+async function deleteTest(m, tid) { await F.deleteDoc(D('members', m.id, 'tests', tid)); m.tests = m.tests.filter(t => t.id !== tid); await refreshSummary(m); }
+async function deleteMember(m) { for (const t of m.tests) await F.deleteDoc(D('members', m.id, 'tests', t.id)); await F.deleteDoc(D('members', m.id)); }
 
-/* ---------------- 화면: 처음 ---------------- */
+/* ---------------- 공통 ---------------- */
 let route = { name: 'home' };
 function go(r) { route = r; render(); window.scrollTo(0, 0); }
 async function render() {
+  if (!me) return;
   if (route.name === 'home') return viewHome();
   if (route.name === 'member') return viewMember(route.id);
   if (route.name === 'capture') return viewCapture(route.id);
   if (route.name === 'result') return viewResult(route.id, route.tid);
+  if (route.name === 'trainers' && isAdmin()) return viewTrainers();
+  return viewHome();
 }
 function memberLine(m) { return `${m.gender === 'M' ? '남' : '여'} · ${m.age}세 · ${m.height}cm`; }
+function ask(msg) {
+  return new Promise(ok => {
+    const d = document.createElement('div'); d.className = 'modal';
+    d.innerHTML = `<div><p style="margin-top:0">${esc(msg)}</p><div class="row" style="justify-content:flex-end"><button class="ghost" data-v="0">취소</button><button class="pri" data-v="1">확인</button></div></div>`;
+    d.onclick = e => { const b = e.target.closest('[data-v]'); if (b || e.target === d) { d.remove(); ok(b?.dataset.v === '1'); } };
+    document.body.append(d); d.querySelector('[data-v="1"]').focus();
+  });
+}
+const trainerOptions = sel => trainers.filter(t => t.active !== false).map(t => `<option value="${esc(t.uid)}" ${t.uid === sel ? 'selected' : ''}>${esc(t.name)}${t.role === 'admin' ? ' (관리자)' : ''}</option>`).join('');
+const AUTH_ERR = { 'auth/invalid-credential': '이메일이나 비밀번호가 맞지 않아요.', 'auth/wrong-password': '비밀번호가 맞지 않아요.', 'auth/user-not-found': '등록되지 않은 이메일이에요.', 'auth/email-already-in-use': '이미 쓰고 있는 이메일이에요.', 'auth/weak-password': '비밀번호는 6자 이상이어야 해요.', 'auth/invalid-email': '이메일 형식이 맞지 않아요.', 'auth/too-many-requests': '시도가 너무 많아요. 잠시 뒤 다시 해 주세요.', 'auth/network-request-failed': '인터넷 연결을 확인해 주세요.', 'auth/requires-recent-login': '보안을 위해 다시 로그인한 뒤 바꿔 주세요.' };
+const authMsg = e => AUTH_ERR[e?.code] || '문제가 생겼어요: ' + (e?.code || e?.message || '');
 
+/* ---------------- 로그인 ---------------- */
+function renderHeader() {
+  $('#who').innerHTML = me ? `<span class="mute" style="font-size:13px">${esc(me.name)} · ${isAdmin() ? '관리자' : '트레이너'}</span>` : '';
+  $('#homeBtn').hidden = !me; $('#acctBtn').hidden = !me; $('#trBtn').hidden = !isAdmin();
+}
+async function viewLogin(msg = '') {
+  let hasAdmin = true;
+  try { hasAdmin = (await F.getDoc(D('config', 'admin'))).exists(); } catch { }
+  app.innerHTML = `
+  <section class="panel" style="max-width:420px;margin:40px auto">
+    <h2>${hasAdmin ? '로그인' : '처음 설정 · 관리자 계정 만들기'}</h2>
+    ${hasAdmin ? '' : '<p class="mute" style="font-size:13px;margin-top:0">처음 한 번만 나오는 화면이에요. 여기서 만든 계정이 전체 관리자가 됩니다.</p>'}
+    <form id="lf" style="display:grid;gap:10px">
+      ${hasAdmin ? '' : '<label>이름<input name="name" required maxlength="20" autocomplete="name"></label>'}
+      <label>이메일<input name="email" type="email" required autocomplete="username"></label>
+      <label>비밀번호<input name="pw" type="password" required minlength="6" autocomplete="${hasAdmin ? 'current-password' : 'new-password'}"></label>
+      <p id="le" style="color:var(--bad);margin:0;font-size:13px">${esc(msg)}</p>
+      <button class="pri">${hasAdmin ? '로그인' : '관리자 계정 만들기'}</button>
+    </form>
+    ${hasAdmin ? '<button class="ghost sm" id="fp" style="margin-top:10px">비밀번호를 잊었어요</button>' : ''}
+  </section>`;
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); b.disabled = true; $('#le').textContent = '';
+    try {
+      if (hasAdmin) await F.signInWithEmailAndPassword(auth, f.get('email').trim(), f.get('pw'));
+      else {
+        bootName = f.get('name').trim(); booting = true;
+        const cr = await F.createUserWithEmailAndPassword(auth, f.get('email').trim(), f.get('pw'));
+        await F.setDoc(D('config', 'admin'), { uid: cr.user.uid });
+        await F.setDoc(D('users', cr.user.uid), { name: bootName, email: cr.user.email, role: 'admin', active: true, created: Date.now() });
+        booting = false; await onUser(cr.user);
+      }
+    } catch (err) { booting = false; console.error(err); $('#le').textContent = authMsg(err); b.disabled = false; }
+  };
+  $('#fp') && ($('#fp').onclick = async () => {
+    const em = $('#lf').email.value.trim(); if (!em) { $('#le').textContent = '이메일을 먼저 입력해 주세요.'; return; }
+    try { await F.sendPasswordResetEmail(auth, em); toast('비밀번호 재설정 메일을 보냈어요.'); } catch (err) { $('#le').textContent = authMsg(err); }
+  });
+}
+let bootName = '', booting = false, handling = null;
+async function onUser(user) {
+  if (!user) { me = null; renderHeader(); return viewLogin(); }
+  let s;
+  for (let i = 0; i < 3; i++) { try { s = await F.getDoc(D('users', user.uid)); if (s.exists()) break; } catch { } await new Promise(r => setTimeout(r, 600)); }
+  if (!s?.exists() || s.data().active === false) {
+    await F.signOut(auth); me = null; renderHeader();
+    return viewLogin(s?.exists() ? '사용이 중지된 계정이에요. 관리자에게 문의하세요.' : '등록되지 않은 계정이에요. 관리자에게 계정을 받아 주세요.');
+  }
+  me = { uid: user.uid, email: user.email, ...s.data() };
+  await loadTrainers().catch(() => { trainers = [me]; });
+  renderHeader(); route = { name: 'home' }; render();
+}
+function accountMenu() {
+  const d = document.createElement('div'); d.className = 'modal';
+  d.innerHTML = `<div><h2>내 계정</h2><p class="mute" style="margin-top:0">${esc(me.name)} · ${esc(me.email)} · ${isAdmin() ? '관리자' : '트레이너'}</p>
+    <form id="pwf" style="display:grid;gap:10px"><b>비밀번호 바꾸기</b>
+      <label>지금 비밀번호<input name="old" type="password" required autocomplete="current-password"></label>
+      <label>새 비밀번호 (6자 이상)<input name="pw" type="password" required minlength="6" autocomplete="new-password"></label>
+      <p id="pe" style="color:var(--bad);margin:0;font-size:13px"></p>
+      <button class="pri">비밀번호 바꾸기</button></form>
+    <div class="row" style="justify-content:space-between;margin-top:16px"><button class="ghost" id="cx">닫기</button><button id="lo">로그아웃</button></div></div>`;
+  document.body.append(d);
+  d.querySelector('#cx').onclick = () => d.remove();
+  d.querySelector('#lo').onclick = async () => { d.remove(); await F.signOut(auth); };
+  d.querySelector('#pwf').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    try { await F.reauthenticateWithCredential(auth.currentUser, F.EmailAuthProvider.credential(me.email, f.get('old'))); await F.updatePassword(auth.currentUser, f.get('pw')); d.remove(); toast('비밀번호를 바꿨어요.'); }
+    catch (err) { d.querySelector('#pe').textContent = authMsg(err); }
+  };
+}
+
+/* ---------------- 화면: 트레이너 관리 (관리자) ---------------- */
+async function viewTrainers() {
+  await loadTrainers();
+  const ms = await listMembers();
+  const cnt = id => ms.filter(m => m.trainerId === id).length;
+  app.innerHTML = `
+  <div class="trgrid">
+    <section class="panel">
+      <h2>트레이너 계정 추가</h2>
+      <form id="tf" style="display:grid;gap:10px">
+        <label>이름<input name="name" required maxlength="20"></label>
+        <label>로그인 이메일<input name="email" type="email" required autocomplete="off"></label>
+        <label>처음 비밀번호 (6자 이상)<input name="pw" type="text" required minlength="6" autocomplete="off"></label>
+        <p id="te" style="color:var(--bad);margin:0;font-size:13px"></p>
+        <button class="pri">계정 만들기</button>
+      </form>
+      <p class="mute" style="font-size:13px;margin:12px 0 0">트레이너에게 이메일과 처음 비밀번호를 알려 주세요. 로그인 후 오른쪽 위 "내 계정"에서 비밀번호를 바꿀 수 있어요. 트레이너는 본인 담당 회원만 볼 수 있어요.</p>
+    </section>
+    <section class="panel">
+      <h2>계정 목록 <span class="mute" style="font-size:14px">${trainers.length}명</span></h2>
+      <div style="overflow-x:auto"><table><thead><tr><th>이름</th><th>이메일</th><th>담당 회원</th><th>상태</th><th></th></tr></thead><tbody>
+      ${trainers.map(t => `<tr><td><b>${esc(t.name)}</b>${t.role === 'admin' ? ' <span class="tag t-warn">관리자</span>' : ''}</td><td style="font-size:13px">${esc(t.email)}</td><td>${cnt(t.uid)}명</td><td>${t.active === false ? '<span class="tag t-bad">중지</span>' : '<span class="tag t-ok">사용 중</span>'}</td>
+        <td>${t.role === 'admin' ? '' : `<div class="row" style="gap:6px;justify-content:flex-end"><button class="sm ghost" data-rn="${esc(t.uid)}">이름</button><button class="sm ghost" data-rs="${esc(t.uid)}">비번 재설정 메일</button><button class="sm" data-ac="${esc(t.uid)}">${t.active === false ? '다시 사용' : '사용 중지'}</button></div>`}</td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="mute" style="font-size:12.5px;margin:10px 0 0">퇴사한 트레이너는 "사용 중지"하면 로그인해도 아무것도 볼 수 없어요. 담당 회원은 회원 화면에서 다른 트레이너에게 넘겨 주세요.</p>
+    </section>
+  </div>`;
+  $('#tf').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); b.disabled = true; $('#te').textContent = '';
+    const name = f.get('name').trim(), email = f.get('email').trim(), pw = f.get('pw');
+    let sec;
+    try {
+      sec = F.initializeApp(fbApp.options, 'sec' + Date.now());
+      const sa = F.getAuth(sec);
+      if (EMU) F.connectAuthEmulator(sa, 'http://127.0.0.1:9099', { disableWarnings: true });
+      await F.setPersistence(sa, F.inMemoryPersistence);
+      const cr = await F.createUserWithEmailAndPassword(sa, email, pw);
+      await F.setDoc(D('users', cr.user.uid), { name, email, role: 'trainer', active: true, created: Date.now() });
+      await F.signOut(sa);
+      toast(`${name} 트레이너 계정을 만들었어요.`); viewTrainers();
+    } catch (err) { console.error(err); $('#te').textContent = authMsg(err); b.disabled = false; }
+    finally { if (sec) F.deleteApp(sec).catch(() => { }); }
+  };
+  app.querySelector('table').onclick = async e => {
+    const ac = e.target.closest('[data-ac]'), rs = e.target.closest('[data-rs]'), rn = e.target.closest('[data-rn]');
+    if (ac) { const t = trainers.find(x => x.uid === ac.dataset.ac); const on = t.active === false; if (on || await ask(`${t.name} 트레이너의 사용을 중지할까요?`)) { await F.updateDoc(D('users', t.uid), { active: on }); viewTrainers(); } }
+    if (rs) { const t = trainers.find(x => x.uid === rs.dataset.rs); try { await F.sendPasswordResetEmail(auth, t.email); toast(`${t.email}로 재설정 메일을 보냈어요.`); } catch (err) { toast(authMsg(err)); } }
+    if (rn) {
+      const t = trainers.find(x => x.uid === rn.dataset.rn);
+      const d = document.createElement('div'); d.className = 'modal';
+      d.innerHTML = `<div><h2>이름 바꾸기</h2><form style="display:grid;gap:10px"><input name="n" value="${esc(t.name)}" required maxlength="20"><div class="row" style="justify-content:flex-end"><button type="button" class="ghost" id="cx">취소</button><button class="pri">저장</button></div></form></div>`;
+      document.body.append(d); d.querySelector('#cx').onclick = () => d.remove();
+      d.querySelector('form').onsubmit = async ev => { ev.preventDefault(); await F.updateDoc(D('users', t.uid), { name: d.querySelector('input').value.trim() }); d.remove(); viewTrainers(); };
+    }
+  };
+}
+
+/* ---------------- 화면: 처음 (회원 목록) ---------------- */
+let filterTrainer = 'all';
 async function viewHome() {
-  const ms = (await Store.all()).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  app.innerHTML = '<p class="mute">회원 목록 불러오는 중…</p>';
+  let ms = [];
+  try { ms = await listMembers(); } catch (e) { console.error(e); app.innerHTML = '<p style="color:var(--bad)">회원 목록을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.</p>'; return; }
+  ms.sort((a, b) => (b.updated || 0) - (a.updated || 0));
   app.innerHTML = `
   <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start">
     <section class="panel">
       <h2>새 회원 검사</h2>
-      <form id="newm" class="row" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+      <form id="newm" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
         <label style="grid-column:1/-1">이름<input name="name" required maxlength="20" placeholder="회원 이름"></label>
         <label>성별<select name="gender"><option value="F">여</option><option value="M">남</option></select></label>
         <label>나이<input name="age" type="number" min="5" max="100" required inputmode="numeric"></label>
         <label>키(cm)<input name="height" type="number" min="100" max="220" required inputmode="numeric"></label>
         <label>연락처 뒷자리(선택)<input name="phone" maxlength="4" inputmode="numeric"></label>
+        ${isAdmin() ? `<label style="grid-column:1/-1">담당 트레이너<select name="trainer">${trainerOptions(me.uid)}</select></label>` : ''}
         <button class="pri" style="grid-column:1/-1">등록하고 사진 찍기</button>
       </form>
       <p class="mute" style="font-size:13px;margin:12px 0 0">정면·옆모습·뒷모습 사진 3장을 올리면 AI가 관절 위치를 찾고 자세 점수를 계산합니다. 점 위치는 손으로 고칠 수 있어요.</p>
     </section>
     <section class="panel">
-      <div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">회원 목록 <span class="mute" style="font-size:14px">${ms.length}명</span></h2></div>
+      <div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">${isAdmin() ? '전체 회원' : '내 회원'} <span class="mute" style="font-size:14px" id="mc"></span></h2>
+      ${isAdmin() ? `<select id="tfil" style="width:auto"><option value="all">모든 트레이너</option>${trainers.map(t => `<option value="${esc(t.uid)}">${esc(t.name)}</option>`).join('')}</select>` : ''}</div>
       <input id="q" placeholder="이름으로 찾기" style="margin-bottom:8px">
       <div class="memlist" id="ml"></div>
     </section>
   </div>`;
-  const draw = q => {
-    const f = ms.filter(m => !q || m.name.includes(q));
-    $('#ml').innerHTML = f.length ? f.map(m => {
-      const last = m.tests?.[m.tests.length - 1]; const g = last ? summarize(last) : null;
-      return `<div class="m" data-id="${esc(m.id)}" tabindex="0">${g ? `<span class="gbadge g${g.grade}">${g.grade}</span>` : '<span class="gbadge mute">-</span>'}<div style="flex:1"><b>${esc(m.name)}</b> <span class="mute" style="font-size:13px">${esc(memberLine(m))}${m.phone ? ' · ' + esc(m.phone) : ''}</span><div class="mute" style="font-size:12.5px">${last ? `최근 검사 ${esc(last.date)} · ${g.total}점 · 검사 ${m.tests.length}회` : '검사 기록 없음'}</div></div><span class="mute">›</span></div>`;
-    }).join('') : `<p class="mute">${q ? '찾는 회원이 없어요.' : '아직 등록된 회원이 없어요. 왼쪽에서 첫 회원을 등록하세요.'}</p>`;
+  const draw = () => {
+    const q = $('#q').value.trim();
+    const f = ms.filter(m => (!q || m.name.includes(q)) && (filterTrainer === 'all' || m.trainerId === filterTrainer));
+    $('#mc').textContent = f.length + '명';
+    $('#ml').innerHTML = f.length ? f.map(m => `<div class="m" data-id="${esc(m.id)}" tabindex="0">${m.lastGrade ? `<span class="gbadge g${esc(m.lastGrade)}">${esc(m.lastGrade)}</span>` : '<span class="gbadge mute">-</span>'}<div style="flex:1"><b>${esc(m.name)}</b> <span class="mute" style="font-size:13px">${esc(memberLine(m))}${m.phone ? ' · ' + esc(m.phone) : ''}</span><div class="mute" style="font-size:12.5px">${m.testCount ? `최근 검사 ${esc(m.lastDate)} · ${esc(m.lastScore)}점 · 검사 ${esc(m.testCount)}회` : '검사 기록 없음'}${isAdmin() ? ` · 담당 ${esc(trainerName(m.trainerId))}` : ''}</div></div><span class="mute">›</span></div>`).join('')
+      : `<p class="mute">${q ? '찾는 회원이 없어요.' : '아직 등록된 회원이 없어요. 왼쪽에서 첫 회원을 등록하세요.'}</p>`;
   };
-  draw('');
-  $('#q').oninput = e => draw(e.target.value.trim());
+  if ($('#tfil')) { $('#tfil').value = filterTrainer; $('#tfil').onchange = e => { filterTrainer = e.target.value; draw(); }; }
+  draw();
+  $('#q').oninput = draw;
   $('#ml').onclick = e => { const d = e.target.closest('.m'); if (d) go({ name: 'member', id: d.dataset.id }); };
   $('#ml').onkeydown = e => { if (e.key === 'Enter') { const d = e.target.closest('.m'); if (d) go({ name: 'member', id: d.dataset.id }); } };
   $('#newm').onsubmit = async e => {
-    e.preventDefault(); const f = new FormData(e.target);
-    const m = { id: uid(), name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: f.get('phone').trim(), tests: [], updated: Date.now() };
-    await Store.put(m); go({ name: 'capture', id: m.id });
+    e.preventDefault(); const f = new FormData(e.target); e.target.querySelector('button').disabled = true;
+    const tid = isAdmin() ? f.get('trainer') : me.uid;
+    const m = { id: uid(), name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: f.get('phone').trim(), trainerId: tid, trainerName: trainerName(tid), created: Date.now(), testCount: 0, tests: [] };
+    try { await saveMemberInfo(m); go({ name: 'capture', id: m.id }); } catch (err) { console.error(err); toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.'); e.target.querySelector('button').disabled = false; }
   };
 }
 
 /* ---------------- 화면: 회원 이력 ---------------- */
 async function viewMember(id) {
-  const m = await Store.get(id); if (!m) return go({ name: 'home' });
+  const m = await loadMember(id); if (!m) return go({ name: 'home' });
   const rows = m.tests.map((t, i) => ({ t, s: summarize(t), i })).reverse();
   app.innerHTML = `
   <section class="panel">
     <div class="row" style="justify-content:space-between;margin-bottom:14px">
-      <div><h2 style="margin:0">${esc(m.name)} 님</h2><div class="mute" style="font-size:13px">${esc(memberLine(m))} · 검사 ${m.tests.length}회</div></div>
-      <div class="row"><button class="ghost sm" id="edm">정보 수정</button><button class="pri" id="re">${m.tests.length ? '이 회원 재검사' : '첫 검사 시작'}</button></div>
+      <div><h2 style="margin:0">${esc(m.name)} 님</h2><div class="mute" style="font-size:13px">${esc(memberLine(m))} · 검사 ${m.tests.length}회 · 담당 ${esc(isAdmin() ? trainerName(m.trainerId) : me.name)}</div></div>
+      <div class="row">${isAdmin() ? `<select id="trs" style="width:auto" aria-label="담당 트레이너">${trainerOptions(m.trainerId)}</select>` : ''}<button class="ghost sm" id="edm">정보 수정</button><button class="pri" id="re">${m.tests.length ? '이 회원 재검사' : '첫 검사 시작'}</button></div>
     </div>
     ${rows.length ? `<div style="overflow-x:auto"><table><thead><tr><th>검사일</th><th>등급</th><th>점수</th><th>변화</th><th>주요 항목</th><th></th></tr></thead><tbody>
     ${rows.map(({ t, s, i }) => {
@@ -376,22 +278,14 @@ async function viewMember(id) {
     <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="ghost sm" id="delm" style="color:var(--bad)">회원 삭제</button></div>
   </section>`;
   $('#re').onclick = () => go({ name: 'capture', id });
-  app.onclick = null;
   $('table')?.addEventListener('click', async e => {
     const r = e.target.closest('[data-r]'), d = e.target.closest('[data-d]');
     if (r) go({ name: 'result', id, tid: r.dataset.r });
-    if (d && await ask('이 검사 기록을 삭제할까요? 되돌릴 수 없어요.')) { m.tests = m.tests.filter(t => t.id !== d.dataset.d); await Store.put(m); render(); }
+    if (d && await ask('이 검사 기록을 삭제할까요? 되돌릴 수 없어요.')) { await deleteTest(m, d.dataset.d); render(); }
   });
-  $('#delm').onclick = async () => { if (await ask(`${m.name} 님의 모든 기록을 삭제할까요? 되돌릴 수 없어요.`)) { await Store.del(id); go({ name: 'home' }); } };
+  $('#delm').onclick = async () => { if (await ask(`${m.name} 님의 모든 기록을 삭제할까요? 되돌릴 수 없어요.`)) { await deleteMember(m); go({ name: 'home' }); } };
   $('#edm').onclick = () => editMember(m);
-}
-function ask(msg) {
-  return new Promise(ok => {
-    const d = document.createElement('div'); d.className = 'modal';
-    d.innerHTML = `<div><p style="margin-top:0">${esc(msg)}</p><div class="row" style="justify-content:flex-end"><button class="ghost" data-v="0">취소</button><button class="pri" data-v="1">확인</button></div></div>`;
-    d.onclick = e => { const b = e.target.closest('[data-v]'); if (b || e.target === d) { d.remove(); ok(b?.dataset.v === '1'); } };
-    document.body.append(d); d.querySelector('[data-v="1"]').focus();
-  });
+  if ($('#trs')) $('#trs').onchange = async e => { m.trainerId = e.target.value; m.trainerName = trainerName(m.trainerId); await saveMemberInfo(m); toast(`담당을 ${m.trainerName} 트레이너로 바꿨어요.`); render(); };
 }
 function editMember(m) {
   const d = document.createElement('div'); d.className = 'modal';
@@ -404,12 +298,12 @@ function editMember(m) {
     <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="ghost" id="cx">취소</button><button class="pri">저장</button></div></form></div>`;
   document.body.append(d);
   d.querySelector('#cx').onclick = () => d.remove();
-  d.querySelector('form').onsubmit = async e => { e.preventDefault(); const f = new FormData(e.target); Object.assign(m, { name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: f.get('phone').trim() }); await Store.put(m); d.remove(); render(); };
+  d.querySelector('form').onsubmit = async e => { e.preventDefault(); const f = new FormData(e.target); Object.assign(m, { name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: f.get('phone').trim() }); await saveMemberInfo(m); d.remove(); render(); };
 }
 
 /* ---------------- 화면: 촬영·분석 ---------------- */
 async function viewCapture(id) {
-  const m = await Store.get(id); if (!m) return go({ name: 'home' });
+  const m = await loadMember(id); if (!m) return go({ name: 'home' });
   const draft = { views: {} };
   app.innerHTML = `
   <section class="panel">
@@ -476,8 +370,9 @@ async function viewCapture(id) {
   }
   $('#save').onclick = async () => {
     const t = { id: uid(), date: $('#dt').value || today(), views: draft.views, memo: '' };
-    m.tests.push(t); m.tests.sort((a, b) => a.date.localeCompare(b.date)); m.updated = Date.now();
-    try { await Store.put(m); } catch { toast('저장 공간이 부족해요. 오래된 검사를 지워 주세요.', 4000); return; }
+    if (JSON.stringify(t).length > 950000) { toast('사진 용량이 너무 커요. 사진을 다시 올려 주세요.', 4000); return; }
+    $('#save').disabled = true; $('#save').textContent = '저장 중…';
+    try { await addTest(m, t); } catch (e) { console.error(e); toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.', 4000); $('#save').disabled = false; $('#save').textContent = '분석 완료 · 결과지 보기'; return; }
     go({ name: 'result', id, tid: t.id });
   };
 }
@@ -498,14 +393,14 @@ async function camera(onShot) {
   d.innerHTML = `<div style="width:min(720px,100%)"><video autoplay playsinline muted style="width:100%;border-radius:8px;background:#000"></video><div class="row" style="justify-content:space-between;margin-top:10px"><span class="mute" id="cd"></span><div class="row"><button class="ghost" id="cx">닫기</button><button id="t5">5초 후 촬영</button><button class="pri" id="sh">촬영</button></div></div></div>`;
   document.body.append(d); const vid = d.querySelector('video'); vid.srcObject = stream;
   const close = () => { stream.getTracks().forEach(t => t.stop()); d.remove(); };
-  const shot = () => { const c = document.createElement('canvas'); const s = Math.min(1, 1100 / Math.max(vid.videoWidth, vid.videoHeight)); c.width = vid.videoWidth * s; c.height = vid.videoHeight * s; c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height); const u = c.toDataURL('image/jpeg', .85); close(); onShot(u); };
+  const shot = () => { const c = document.createElement('canvas'); const s = Math.min(1, 900 / Math.max(vid.videoWidth, vid.videoHeight)); c.width = vid.videoWidth * s; c.height = vid.videoHeight * s; c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height); const u = c.toDataURL('image/jpeg', .8); close(); onShot(u); };
   d.querySelector('#cx').onclick = close; d.querySelector('#sh').onclick = shot;
   d.querySelector('#t5').onclick = () => { let n = 5; const cd = d.querySelector('#cd'); const it = setInterval(() => { cd.textContent = `${n}초 뒤 촬영`; if (n-- <= 0) { clearInterval(it); shot(); } }, 1000); };
 }
 
 /* ---------------- 화면: 결과지 ---------------- */
 async function viewResult(id, tid) {
-  const m = await Store.get(id); const ti = m?.tests.findIndex(t => t.id === tid); if (!m || ti < 0) return go({ name: 'home' });
+  const m = await loadMember(id); const ti = m?.tests.findIndex(t => t.id === tid); if (!m || ti < 0) return go({ name: 'home' });
   const t = m.tests[ti], S = summarize(t), prevT = m.tests[ti - 1], P = prevT ? summarize(prevT) : null;
   const G = S.grade, gc = GRADE_COL[G] || 'var(--mute)';
   const ringPct = (S.total || 0) / 100, C = 2 * Math.PI * 52;
@@ -587,7 +482,7 @@ async function viewResult(id, tid) {
   $('#re').onclick = () => go({ name: 'capture', id });
   $('#prt').onclick = () => { try { window.print(); } catch { toast('이 화면에서는 인쇄가 막혀 있어요. 앱을 브라우저에서 직접 열면 인쇄할 수 있어요.'); } };
   $('#edit').onclick = () => editTest(m, t);
-  let tm; $('#memo').oninput = e => { clearTimeout(tm); $('#ms').textContent = '저장 중…'; tm = setTimeout(async () => { t.memo = e.target.value; await Store.put(m); $('#ms').textContent = '저장됨'; }, 600); };
+  let tm; $('#memo').oninput = e => { clearTimeout(tm); $('#ms').textContent = '저장 중…'; tm = setTimeout(async () => { t.memo = e.target.value; await updateTest(m, t); $('#ms').textContent = '저장됨'; }, 600); };
 }
 // 저장된 검사의 점 위치 고치기
 function editTest(m, t) {
@@ -606,41 +501,17 @@ function editTest(m, t) {
     cv.onpointerup = cv.onpointercancel = () => { drag = null; img && drawPose(cv, img, v, copy[v], { edit: true }); };
   }
   d.querySelector('#cx').onclick = () => d.remove();
-  d.querySelector('#ok').onclick = async () => { for (const v of vs) t.views[v].pts = copy[v]; await Store.put(m); d.remove(); render(); };
-}
-
-/* ---------------- 잠금 ---------------- */
-function lock() {
-  let pin = settings.get('pin', null); let typed = '', first = null;
-  const d = document.createElement('div'); d.id = 'lock';
-  const paint = msg => {
-    d.innerHTML = `<div style="text-align:center"><h2>${msg}</h2><div class="dots">${[0, 1, 2, 3].map(i => `<i class="${i < typed.length ? 'f' : ''}"></i>`).join('')}</div><div class="pin">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '←'].map(k => k === '' ? '<span></span>' : `<button data-k="${k}">${k}</button>`).join('')}</div></div>`;
-  };
-  let title = pin ? '비밀번호 4자리를 입력하세요' : '잠금 비밀번호 4자리를 정하세요';
-  paint(title);
-  const press = async k => {
-    if (k === '←') typed = typed.slice(0, -1); else if (typed.length < 4) typed += k;
-    paint(title);
-    if (typed.length < 4) return;
-    if (!pin) {
-      if (!first) { first = typed; typed = ''; title = '한 번 더 입력하세요'; paint(title); return; }
-      if (first === typed) { settings.set('pin', typed); pin = typed; settings.set('locked', '1'); typed = ''; title = '잠겼어요. 비밀번호를 입력하면 열려요'; paint(title); return; }
-      first = null; typed = ''; title = '서로 달라요. 다시 정해 주세요'; paint(title); return;
-    }
-    if (typed === pin) { d.remove(); settings.set('locked', '0'); document.removeEventListener('keydown', kd); return; }
-    typed = ''; title = '비밀번호가 달라요'; paint(title);
-  };
-  d.onclick = e => { const b = e.target.closest('[data-k]'); if (b) press(b.dataset.k); };
-  const kd = e => { if (/^\d$/.test(e.key)) press(e.key); if (e.key === 'Backspace') press('←'); };
-  document.addEventListener('keydown', kd);
-  document.body.append(d);
-  if (pin) settings.set('locked', '1');
+  d.querySelector('#ok').onclick = async () => { for (const v of vs) t.views[v].pts = copy[v]; await updateTest(m, t); await refreshSummary(m); d.remove(); render(); };
 }
 
 /* ---------------- 시작 ---------------- */
 $('#homeBtn').onclick = () => go({ name: 'home' });
-$('#lockBtn').onclick = lock;
-await Store.open();
-if (settings.get('locked', '0') === '1') lock();
-render();
+$('#trBtn').onclick = () => go({ name: 'trainers' });
+$('#acctBtn').onclick = accountMenu;
+renderHeader();
+if (!initFirebase()) {
+  app.innerHTML = '<section class="panel" style="max-width:520px;margin:40px auto"><h2>서버 연결 설정이 필요해요</h2><p class="mute">firebase-config.js에 Firebase 설정값이 아직 들어가지 않았어요.</p></section>';
+} else {
+  F.onAuthStateChanged(auth, u => { if (booting) return; const k = u?.uid || ''; if (k && (me?.uid === k || handling === k)) return; handling = k; onUser(u).finally(() => { if (handling === k) handling = null; }); });
+}
 loadPoser().catch(() => { });
