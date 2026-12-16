@@ -175,6 +175,14 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
 .mc-body{flex:1;display:grid;gap:2px;font-size:13px}.mc-body b{font-size:16px}
 .mc-score{text-align:right;white-space:nowrap}.mc-score b{font-size:26px}.mc-score small{display:block;font-weight:700}
 @media(max-width:520px){.my-hero{flex-direction:column;text-align:center}}
+.lg-install{margin-top:18px;border:1px solid #3a3a3a;border-radius:14px;padding:12px 14px;background:#1a1a1a}
+.lg-install summary{cursor:pointer;font-weight:800;font-size:14.5px;list-style:none}
+.lg-install summary::-webkit-details-marker{display:none}
+.lg-install summary::after{content:'▾';float:right;color:var(--mute)}
+.lg-install[open] summary{margin-bottom:8px}
+.lg-install .li{padding:8px 0;border-top:1px solid #2e2e2e}
+.lg-install .li b{font-size:13.5px}.lg-install .li p{margin:3px 0 0;color:#c9c9c9;font-size:13px;line-height:1.55}
+.lg-install .li.on b{color:#ff9a5c}
 </style>
 </head>
 <body>

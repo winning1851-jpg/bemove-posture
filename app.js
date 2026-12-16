@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=12';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=13';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=12';
-import { HERO_SVG } from './hero.js?v=12';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=12';
+import { firebaseConfig } from './firebase-config.js?v=13';
+import { HERO_SVG } from './hero.js?v=13';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=13';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -111,6 +111,20 @@ function renderHeader() {
   document.querySelector('header').hidden = !me;
   document.body.classList.toggle('out', !me);
 }
+function installGuide() {
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return '';
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), and = /Android/.test(ua);
+  const share = '<svg viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-2px" aria-label="공유"><path d="M12 3v12M8 7l4-4 4 4M6 11v9h12v-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const items = [
+    ['ios', '아이폰 · 아이패드', `<b>Safari</b>로 열고 공유 버튼 ${share} → <b>홈 화면에 추가</b>. 홈 화면 아이콘으로 바로 열려요.`],
+    ['and', '안드로이드', `<b>Chrome</b>으로 열고 오른쪽 위 ⋮ 메뉴 → <b>홈 화면에 추가</b> (또는 앱 설치).`],
+    ['pc', '컴퓨터 (윈도우 · 맥)', `Chrome · Edge 주소창 오른쪽의 설치 아이콘(또는 메뉴 → 앱 설치)을 누르면 따로 창이 뜨는 앱이 돼요.`]];
+  const mine = ios ? 'ios' : and ? 'and' : 'pc';
+  items.sort((x, y) => (y[0] === mine) - (x[0] === mine));
+  return `<details class="lg-install" ${ios || and ? 'open' : ''}><summary>📲 휴대폰에 앱으로 설치하기</summary>
+    ${items.map(([k, t, d]) => `<div class="li ${k === mine ? 'on' : ''}"><b>${t}${k === mine ? ' <span class="tag t-warn">내 기기</span>' : ''}</b><p>${d}</p></div>`).join('')}
+    <p class="mute" style="font-size:12px;margin:6px 0 0">카카오톡에서 열었다면 오른쪽 아래 ⋯ → 다른 브라우저로 열기를 먼저 눌러 주세요.</p></details>`;
+}
 function loginShell(inner) {
   window.__booted = true;
   const ecg = flip => `<svg class="ecg" viewBox="0 0 120 24" aria-hidden="true"${flip ? ' style="transform:scaleX(-1)"' : ''}><path d="M0 12h52l6-9 7 18 6-14 4 5h45" fill="none" stroke="#ff7a2e" stroke-width="2" stroke-linejoin="round"/></svg>`;
@@ -125,6 +139,7 @@ function loginShell(inner) {
     <section class="lg-card">
       <div class="lg-brand">${LOGO_FULL}<span>천곡점 · POSTURE LAB</span></div>
       ${inner}
+      ${installGuide()}
       <p class="lg-foot">비무브짐 천곡점 회원 · 직원 전용</p>
     </section></div>`;
 }
