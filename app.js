@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=9';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=10';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=9';
-import { HERO_SVG } from './hero.js?v=9';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=9';
+import { firebaseConfig } from './firebase-config.js?v=10';
+import { HERO_SVG } from './hero.js?v=10';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=10';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -65,6 +65,7 @@ let route = { name: 'home' };
 function go(r) { route = r; render(); window.scrollTo(0, 0); }
 async function render() {
   if (!me) return;
+  if (isMember()) return route.name === 'result' ? viewResult(me.memberId, route.tid) : viewMyTests();
   if (route.name === 'home') return viewHome();
   if (route.name === 'member') return viewMember(route.id);
   if (route.name === 'capture') return viewCapture(route.id);
@@ -90,13 +91,20 @@ const digits = s => String(s || '').replace(/\D/g, '');
 const fmtPhone = d => { d = digits(d); return d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : d; };
 const phoneEmail = k => `${String(k).replace(/[^0-9r]/g, '')}@staff.bemove-posture.app`;
 const pinPw = p => `bm${p}pc`;
+const MEMBER_DOMAIN = '@member.bemove-posture.app';
+const memberEmail = k => `m${String(k).replace(/[^0-9r]/g, '')}${MEMBER_DOMAIN}`;
+const isMemberUser = u => (u?.email || '').endsWith(MEMBER_DOMAIN);
+const isMember = () => me?.role === 'member';
+const fmtDT = ms => { if (!ms) return ''; const d = new Date(ms); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const fmtD = s => String(s || '').replace(/-/g, '.');
+let loginMode = localStorage.getItem('bm-login-mode') || 'staff';
 const normName = s => String(s || '').replace(/\s/g, '');
 const validPhone = d => /^01\d{8,9}$/.test(digits(d));
 const validPin = p => /^\d{4,6}$/.test(p);
 let pendingName = null;
 
 function renderHeader() {
-  $('#who').innerHTML = me ? `<span class="mute" style="font-size:13px">${esc(me.name)} · ${isAdmin() ? '관리자' : '트레이너'}</span>` : '';
+  $('#who').innerHTML = me ? `<span class="mute" style="font-size:13px">${esc(me.name)} · ${isAdmin() ? '관리자' : isMember() ? '회원' : '트레이너'}</span>` : '';
   $('#homeBtn').hidden = !me; $('#acctBtn').hidden = !me; $('#trBtn').hidden = !isAdmin();
   document.querySelector('header').hidden = !me;
   document.body.classList.toggle('out', !me);
@@ -115,15 +123,17 @@ function loginShell(inner) {
     <section class="lg-card">
       <div class="lg-brand">${LOGO_FULL}<span>천곡점 · POSTURE LAB</span></div>
       ${inner}
-      <p class="lg-foot">비무브짐 천곡점 직원 전용</p>
+      <p class="lg-foot">비무브짐 천곡점 회원 · 직원 전용</p>
     </section></div>`;
 }
 async function viewLogin(msg = '') {
   let hasAdmin = true;
-  try { hasAdmin = await Promise.race([F.getDoc(D('config', 'admin')).then(s => s.exists()), new Promise(r => setTimeout(() => r(true), 6000))]); } catch { }
+  if (!viewLogin.known) try { hasAdmin = viewLogin.known = await Promise.race([F.getDoc(D('config', 'admin')).then(s => s.exists()), new Promise(r => setTimeout(() => r(true), 6000))]); } catch { }
+  const mem = hasAdmin && loginMode === 'member';
   loginShell(`
-    <h1>${hasAdmin ? '로그인' : '처음 설정'}</h1>
-    <p class="lg-sub">${hasAdmin ? '이름과 연락처, PIN 번호로 들어오세요.' : '여기서 만든 계정이 전체 관리자가 됩니다.'}</p>
+    ${hasAdmin ? `<div class="lg-tabs" role="tablist"><button type="button" role="tab" data-mode="member" class="${mem ? 'on' : ''}">회원</button><button type="button" role="tab" data-mode="staff" class="${mem ? '' : 'on'}">직원</button></div>` : ''}
+    <h1>${!hasAdmin ? '처음 설정' : mem ? '내 체형분석 보기' : '직원 로그인'}</h1>
+    <p class="lg-sub">${!hasAdmin ? '여기서 만든 계정이 전체 관리자가 됩니다.' : mem ? '이름, 연락처, 센터에서 받은 PIN 번호를 넣어 주세요.' : '이름과 연락처, PIN 번호로 들어오세요.'}</p>
     <form id="lf" autocomplete="on">
       <label>이름<input name="name" required maxlength="20" autocomplete="name" placeholder="홍길동"></label>
       <label>연락처<input name="phone" required inputmode="tel" autocomplete="tel" placeholder="010-1234-5678"></label>
@@ -132,7 +142,8 @@ async function viewLogin(msg = '') {
       <p id="le" class="lg-err">${esc(msg)}</p>
       <button class="pri lg-btn">${hasAdmin ? '로그인' : '관리자 계정 만들기'}</button>
     </form>
-    ${hasAdmin ? '<p class="lg-help">PIN 번호를 잊었다면 관리자에게 문의하세요.<br><button class="lg-link" id="legacy" type="button">이메일 계정으로 로그인</button></p>' : ''}`);
+    ${!hasAdmin ? '' : mem ? '<p class="lg-help">PIN 번호는 담당 트레이너에게 받을 수 있어요.</p>' : '<p class="lg-help">PIN 번호를 잊었다면 관리자에게 문의하세요.<br><button class="lg-link" id="legacy" type="button">이메일 계정으로 로그인</button></p>'}`);
+  app.querySelectorAll('.lg-tabs button').forEach(b => b.onclick = () => { loginMode = b.dataset.mode; localStorage.setItem('bm-login-mode', loginMode); viewLogin(); });
   $('#lf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
   $('#lf').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); $('#le').textContent = '';
@@ -142,7 +153,8 @@ async function viewLogin(msg = '') {
     if (!hasAdmin && pin !== f.get('pin2')) { $('#le').textContent = 'PIN 번호 확인이 달라요.'; return; }
     b.disabled = true;
     try {
-      if (hasAdmin) { pendingName = name; await F.signInWithEmailAndPassword(auth, phoneEmail(await loginKey(ph)), pinPw(pin)); }
+      if (mem) { pendingName = name; await F.signInWithEmailAndPassword(auth, memberEmail(await loginKey(ph, 'mlogins')), pinPw(pin)); }
+      else if (hasAdmin) { pendingName = name; await F.signInWithEmailAndPassword(auth, phoneEmail(await loginKey(ph)), pinPw(pin)); }
       else {
         booting = true;
         const cr = await F.createUserWithEmailAndPassword(auth, phoneEmail(ph), pinPw(pin));
@@ -174,6 +186,7 @@ function legacyLogin() {
 let booting = false, handling = null;
 async function onUser(user) {
   if (!user) { me = null; renderHeader(); return viewLogin(); }
+  if (isMemberUser(user)) return onMemberUser(user);
   let s;
   for (let i = 0; i < 3; i++) { try { s = await F.getDoc(D('users', user.uid)); if (s.exists()) break; } catch { } await new Promise(r => setTimeout(r, 600)); }
   const nm = pendingName; pendingName = null;
@@ -190,17 +203,45 @@ async function onUser(user) {
   renderHeader();
   if (!me.phone) return migrateAccount();
   route = { name: 'home' }; render();
+  loadPoser().catch(() => { });
+}
+// 회원 로그인: 연결된 회원 기록 찾기
+async function onMemberUser(user) {
+  const nm = pendingName; pendingName = null;
+  let found = [];
+  try { found = (await F.getDocs(F.query(F.collection(db, 'members'), F.where('appUid', '==', user.uid)))).docs.map(d => ({ ...d.data(), id: d.id })); } catch (e) { console.error(e); }
+  const m = found.sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+  if (!m || (nm != null && normName(nm) !== normName(m.name))) {
+    await F.signOut(auth); me = null; renderHeader();
+    return viewLogin(m ? '이름, 연락처, PIN 번호를 다시 확인해 주세요.' : '연결된 회원 기록이 없어요. 담당 트레이너에게 문의해 주세요.');
+  }
+  me = { uid: user.uid, role: 'member', name: m.name, memberId: m.id };
+  trainers = [];
+  renderHeader(); route = { name: 'home' }; render();
 }
 // 새 계정(연락처 로그인)을 다른 앱 인스턴스로 만들어 관리자 로그인 상태를 유지
 const createStaffAuth = (ph, pin) => createStaffAuthKey(digits(ph), pin);
-async function loginKey(ph) { try { const s = await F.getDoc(D('logins', ph)); const r = s.exists() ? s.data().rev : 0; return r ? `${ph}r${r}` : ph; } catch { return ph; } }
-async function createStaffAuthKey(key, pin) {
+// 회원 앱 계정 만들기 (PIN 재발급 시 새 계정을 만들고 순번을 올림)
+async function createMemberAppAccount(m, ph, pin) {
+  const s = await F.getDoc(D('mlogins', ph)).catch(() => null);
+  let n = s?.exists() ? (s.data().rev || 0) + 1 : 0, nu;
+  for (let i = 0; ; i++) {
+    try { nu = await createAuthUser(memberEmail(n ? `${ph}r${n}` : ph), pin); break; }
+    catch (e) { if (e.code !== 'auth/email-already-in-use' || i > 4) throw e; n++; }
+  }
+  await F.setDoc(D('mlogins', ph), { rev: n });
+  return finishMemberApp(m, ph, nu);
+}
+async function finishMemberApp(m, ph, nu) { Object.assign(m, { phone: ph, appUid: nu, appSet: Date.now() }); await saveMemberInfo(m); }
+async function loginKey(ph, col = 'logins') { try { const s = await F.getDoc(D(col, ph)); const r = s.exists() ? s.data().rev : 0; return r ? `${ph}r${r}` : ph; } catch { return ph; } }
+const createStaffAuthKey = (key, pin) => createAuthUser(phoneEmail(key), pin);
+async function createAuthUser(email, pin) {
   const sec = F.initializeApp(fbApp.options, 'sec' + Date.now());
   try {
     const sa = F.getAuth(sec);
     if (EMU) F.connectAuthEmulator(sa, 'http://127.0.0.1:9099', { disableWarnings: true });
     await F.setPersistence(sa, F.inMemoryPersistence);
-    const cr = await F.createUserWithEmailAndPassword(sa, phoneEmail(key), pinPw(pin));
+    const cr = await F.createUserWithEmailAndPassword(sa, email, pinPw(pin));
     await F.signOut(sa); return cr.user.uid;
   } finally { F.deleteApp(sec).catch(() => { }); }
 }
@@ -237,6 +278,13 @@ function migrateAccount() {
 }
 function accountMenu() {
   const d = document.createElement('div'); d.className = 'modal';
+  if (isMember()) {
+    d.innerHTML = `<div><h2>내 계정</h2><p class="mute" style="margin-top:0">${esc(me.name)} 님 · 회원</p><p class="mute" style="font-size:13px">PIN 번호를 바꾸고 싶으면 담당 트레이너에게 말씀해 주세요.</p><div class="row" style="justify-content:space-between;margin-top:16px"><button class="ghost" id="cx">닫기</button><button id="lo">로그아웃</button></div></div>`;
+    document.body.append(d);
+    d.querySelector('#cx').onclick = () => d.remove();
+    d.querySelector('#lo').onclick = async () => { d.remove(); await F.signOut(auth); };
+    return;
+  }
   d.innerHTML = `<div><h2>내 계정</h2><p class="mute" style="margin-top:0">${esc(me.name)} · ${esc(fmtPhone(me.phone))} · ${isAdmin() ? '관리자' : '트레이너'}</p>
     <form id="pwf" style="display:grid;gap:10px"><b>PIN 번호 바꾸기</b>
       <label>지금 PIN<input name="old" type="password" required inputmode="numeric" maxlength="6" autocomplete="current-password"></label>
@@ -390,7 +438,7 @@ function newMemberModal(ms) {
       <label>성별<select name="gender"><option value="F">여</option><option value="M">남</option></select></label>
       <label>나이<input name="age" type="number" min="5" max="100" required inputmode="numeric"></label>
       <label>키(cm)<input name="height" type="number" min="100" max="220" required inputmode="numeric"></label>
-      <label>연락처 뒷자리(선택)<input name="phone" maxlength="4" inputmode="numeric"></label>
+      <label>연락처(선택)<input name="phone" maxlength="13" inputmode="tel" placeholder="010-1234-5678"></label>
       ${isAdmin() ? `<label style="grid-column:1/-1">담당 트레이너<select name="trainer">${trainerOptions(me.uid)}</select></label>` : ''}
       <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="ghost" id="cx">닫기</button><button class="pri">등록하고 사진 찍기</button></div>
     </form></div>`;
@@ -402,9 +450,28 @@ function newMemberModal(ms) {
   d.querySelector('#newm').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target); const btn = e.target.querySelector('button.pri'); btn.disabled = true;
     const tid = isAdmin() ? f.get('trainer') : me.uid;
-    const m = { id: uid(), name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: f.get('phone').trim(), trainerId: tid, trainerName: trainerName(tid), created: Date.now(), testCount: 0, tests: [] };
+    const m = { id: uid(), name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: digits(f.get('phone')), trainerId: tid, trainerName: trainerName(tid), created: Date.now(), testCount: 0, tests: [] };
     try { await saveMemberInfo(m); d.remove(); go({ name: 'capture', id: m.id }); } catch (err) { console.error(err); toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.'); btn.disabled = false; }
   };
+}
+
+/* ---------------- 화면: 회원 본인 기록 ---------------- */
+async function viewMyTests() {
+  window.__booted = true;
+  app.innerHTML = '<p class="mute">불러오는 중…</p>';
+  const m = await loadMember(me.memberId);
+  if (!m) { app.innerHTML = '<section class="panel"><p>기록을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요.</p></section>'; return; }
+  const rows = m.tests.map((t, i) => ({ t, s: summarize(t), i })).reverse();
+  app.innerHTML = `
+  <section class="hm-hero my-hero"><div class="hm-logo">${LOGO_FULL}</div><div><div class="eyebrow">BE:MOVE GYM 체형분석</div><h2 style="margin:4px 0 2px;font-size:26px">${esc(m.name)} 님의 체형 기록</h2><p class="mute" style="margin:0;font-size:14px">검사 ${m.tests.length}회${rows[0] ? ` · 최근 ${esc(fmtD(rows[0].t.date))}` : ''}</p></div></section>
+  ${rows.length ? `<div class="mylist">${rows.map(({ t, s, i }) => {
+    const prev = m.tests[i - 1] ? summarize(m.tests[i - 1]).total : null, ch = prev == null ? null : s.total - prev;
+    return `<button class="mycard" data-r="${esc(t.id)}"><span class="gbadge g${s.grade}" style="font-size:22px;width:52px;height:52px">${s.grade}</span>
+      <span class="mc-body"><b>${esc(fmtD(t.date))} 촬영 · 분석</b><span class="mute">${t.created ? '분석 ' + esc(fmtDT(t.created)) + ' · ' : ''}${Object.keys(t.views || {}).map(v => VIEWS[v]).join(' · ')}</span><span class="mute">${esc(s.prio.map(p => p.name).slice(0, 2).join(', ') || '특이사항 없음')}</span></span>
+      <span class="mc-score"><b>${s.total}</b>점${ch == null ? '' : `<small style="color:${ch >= 0 ? 'var(--ok)' : 'var(--bad)'}">${ch >= 0 ? '+' : ''}${ch}</small>`}</span></button>`;
+  }).join('')}</div>` : '<section class="panel"><p class="mute">아직 검사 기록이 없어요. 센터에서 체형분석을 받으면 여기에 나타나요.</p></section>'}
+  <p class="mute" style="font-size:12px;margin-top:14px">결과지는 운동 지도용 참고 자료이며 의학적 진단이 아닙니다.</p>`;
+  app.querySelectorAll('[data-r]').forEach(b => b.onclick = () => go({ name: 'result', tid: b.dataset.r }));
 }
 
 /* ---------------- 화면: 회원 이력 ---------------- */
@@ -422,8 +489,10 @@ async function viewMember(id) {
       const prev = m.tests[i - 1] ? summarize(m.tests[i - 1]).total : null; const ch = prev == null ? '-' : (s.total - prev > 0 ? '+' : '') + (s.total - prev);
       return `<tr><td>${esc(t.date)}</td><td><span class="gbadge g${s.grade}">${s.grade}</span></td><td><b>${s.total}</b>점</td><td style="color:${prev == null ? 'inherit' : s.total >= prev ? 'var(--ok)' : 'var(--bad)'}">${ch}</td><td>${esc(s.prio.map(p => p.name).slice(0, 2).join(', ') || '특이사항 없음')}</td><td style="text-align:right;white-space:nowrap"><button class="sm" data-r="${esc(t.id)}">결과지 보기</button> <button class="sm ghost" data-d="${esc(t.id)}" aria-label="검사 삭제">삭제</button></td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="mute">아직 검사 기록이 없어요.</p>'}
+    <div class="appbox"><div><b>회원 앱 보기</b><div class="mute" style="font-size:13px">${m.appUid ? `켜짐 · 로그인 연락처 ${esc(fmtPhone(m.phone))}${m.appSet ? ' · ' + esc(fmtDT(m.appSet)) + ' 발급' : ''}` : '회원이 본인 휴대폰에서 결과지를 볼 수 있게 PIN 번호를 만들어 주세요.'}</div></div><button class="sm ${m.appUid ? '' : 'pri'}" id="appk">${m.appUid ? 'PIN 다시 만들기' : 'PIN 만들기'}</button></div>
     <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="ghost sm" id="delm" style="color:var(--bad)">회원 삭제</button></div>
   </section>`;
+  $('#appk').onclick = () => memberAppModal(m);
   $('#re').onclick = () => go({ name: 'capture', id });
   $('table')?.addEventListener('click', async e => {
     const r = e.target.closest('[data-r]'), d = e.target.closest('[data-d]');
@@ -434,6 +503,31 @@ async function viewMember(id) {
   $('#edm').onclick = () => editMember(m);
   if ($('#trs')) $('#trs').onchange = async e => { m.trainerId = e.target.value; m.trainerName = trainerName(m.trainerId); await saveMemberInfo(m); toast(`담당을 ${m.trainerName} 트레이너로 바꿨어요.`); render(); };
 }
+function memberAppModal(m) {
+  const d = document.createElement('div'); d.className = 'modal';
+  const rnd = String(Math.floor(1000 + Math.random() * 9000));
+  d.innerHTML = `<div><h2>회원 앱 PIN ${m.appUid ? '다시 ' : ''}만들기</h2><p class="mute" style="margin-top:0;font-size:13px">${esc(m.name)} 님이 앱의 <b>회원</b> 탭에서 이름 · 연락처 · PIN으로 들어오면 본인 검사 결과만 볼 수 있어요.${m.appUid ? ' 새로 만들면 예전 PIN은 더 이상 안 돼요.' : ''}</p>
+    <form style="display:grid;gap:10px"><label>회원 연락처<input name="phone" required inputmode="tel" value="${esc(fmtPhone(m.phone || ''))}" placeholder="010-1234-5678"></label>
+    <label>PIN 번호 (숫자 4~6자리)<input name="pin" required inputmode="numeric" maxlength="6" value="${rnd}"></label>
+    <p class="mute" style="font-size:12.5px;margin:0">이 PIN을 회원에게 알려 주세요. 앱에는 다시 표시되지 않아요.</p>
+    <p id="ae" style="color:var(--bad);margin:0;font-size:13px"></p>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="ghost" id="cx">취소</button><button class="pri">만들기</button></div></form></div>`;
+  document.body.append(d);
+  const fm = d.querySelector('form');
+  fm.phone.oninput = e => { const x = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(x) || x; };
+  d.querySelector('#cx').onclick = () => d.remove();
+  fm.onsubmit = async e => {
+    e.preventDefault(); const ph = digits(fm.phone.value), pin = fm.pin.value.trim(), b = fm.querySelector('.pri');
+    if (!validPhone(ph)) { d.querySelector('#ae').textContent = '연락처를 010으로 시작하는 번호로 넣어 주세요.'; return; }
+    if (!validPin(pin)) { d.querySelector('#ae').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    b.disabled = true;
+    try {
+      await createMemberAppAccount(m, ph, pin);
+      d.querySelector('div').innerHTML = `<h2>만들었어요</h2><p>${esc(m.name)} 님에게 알려 주세요.</p><div class="panel" style="background:var(--card);font-size:15px;line-height:1.9">앱 주소: <b>winning1851-jpg.github.io/bemove-posture</b><br>로그인: <b>회원</b> 탭 → 이름 <b>${esc(m.name)}</b> · 연락처 <b>${esc(fmtPhone(ph))}</b><br>PIN 번호: <b style="font-size:22px;color:var(--or);letter-spacing:.1em">${esc(pin)}</b></div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="pri" id="ok">확인</button></div>`;
+      d.querySelector('#ok').onclick = () => { d.remove(); render(); };
+    } catch (err) { console.error(err); d.querySelector('#ae').textContent = authMsg(err); b.disabled = false; }
+  };
+}
 function editMember(m) {
   const d = document.createElement('div'); d.className = 'modal';
   d.innerHTML = `<div><h2>회원 정보 수정</h2><form style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -441,11 +535,11 @@ function editMember(m) {
     <label>성별<select name="gender"><option value="F" ${m.gender === 'F' ? 'selected' : ''}>여</option><option value="M" ${m.gender === 'M' ? 'selected' : ''}>남</option></select></label>
     <label>나이<input name="age" type="number" value="${esc(m.age)}" required></label>
     <label>키(cm)<input name="height" type="number" value="${esc(m.height)}" required></label>
-    <label>연락처 뒷자리<input name="phone" value="${esc(m.phone || '')}" maxlength="4"></label>
+    <label>연락처<input name="phone" value="${esc(fmtPhone(m.phone || ''))}" maxlength="13" inputmode="tel" placeholder="010-1234-5678"></label>
     <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="ghost" id="cx">취소</button><button class="pri">저장</button></div></form></div>`;
   document.body.append(d);
   d.querySelector('#cx').onclick = () => d.remove();
-  d.querySelector('form').onsubmit = async e => { e.preventDefault(); const f = new FormData(e.target); Object.assign(m, { name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: f.get('phone').trim() }); await saveMemberInfo(m); d.remove(); render(); };
+  d.querySelector('form').onsubmit = async e => { e.preventDefault(); const f = new FormData(e.target); Object.assign(m, { name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: digits(f.get('phone')) }); await saveMemberInfo(m); d.remove(); render(); };
 }
 
 /* ---------------- 화면: 촬영·분석 ---------------- */
@@ -563,10 +657,10 @@ async function viewResult(id, tid) {
   const marks = muscleMarks(S.patterns);
   app.innerHTML = `
   <div class="noprint row" style="justify-content:space-between;margin-bottom:12px">
-    <button class="ghost sm" id="back">‹ ${esc(m.name)} 님 이력</button>
-    <div class="row"><button class="sm" id="edit">사진·점 다시 보기</button><button class="sm" id="prt">인쇄 / PDF</button><button class="pri sm" id="re">재검사</button></div>
+    <button class="ghost sm" id="back">‹ ${isMember() ? '내 기록 목록' : esc(m.name) + ' 님 이력'}</button>
+    <div class="row">${isMember() ? '' : '<button class="sm" id="edit">사진·점 다시 보기</button>'}<button class="sm" id="prt">인쇄 / PDF</button>${isMember() ? '' : '<button class="pri sm" id="re">재검사</button>'}</div>
   </div>
-  <div class="rhead"><div><div class="eyebrow">BE:MOVE GYM 체형분석 결과지</div><h2 style="margin:2px 0 0;font-size:26px">${esc(m.name)} 님</h2></div><div class="mute" style="font-size:13px">검사일 ${esc(t.date)} · ${esc(memberLine(m))}</div></div>
+  <div class="rhead"><div><div class="eyebrow">BE:MOVE GYM 체형분석 결과지</div><h2 style="margin:2px 0 0;font-size:26px">${esc(m.name)} 님</h2></div><div class="mute" style="font-size:13px">촬영일 ${esc(fmtD(t.date))}${t.created ? ' · 분석 ' + esc(fmtDT(t.created)) : ''} · ${esc(memberLine(m))}</div></div>
   <div class="rtop">
     <div class="photos">${Object.entries(VIEWS).map(([v, n]) => `<div class="photo"><div class="cap"><span>${n}</span><span>${VIEW_LR[v]}</span></div>${t.views[v] ? `<canvas data-v="${v}"></canvas>` : '<div class="mute" style="aspect-ratio:3/4;display:grid;place-items:center;font-size:13px">사진 없음</div>'}<div class="foot"><b>${n}</b>${S.byView[v] != null ? `<span class="row" style="gap:8px"><span class="mute" style="font-size:13px">${S.byView[v]}점</span><span class="gbadge g${grade(S.byView[v])}">${grade(S.byView[v])}</span></span>` : ''}</div></div>`).join('')}</div>
     <div class="side">
@@ -605,7 +699,7 @@ async function viewResult(id, tid) {
       ${d.hab.length ? `<div class="k">생활 습관</div><ul>${d.hab.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`; }).join('')}</div>` : '<p class="mute">지금 자세를 유지하는 전신 운동을 이어 가세요.</p>'}
   </section>
 
-  <section class="panel sec"><h2>트레이너 메모</h2><textarea id="memo" rows="3" placeholder="상담 내용, 통증 부위, 다음 목표 등을 적어 두세요.">${esc(t.memo || '')}</textarea><div class="row noprint" style="justify-content:flex-end;margin-top:8px"><span class="mute" id="ms" style="font-size:12.5px"></span></div></section>
+  ${isMember() ? '' : `<section class="panel sec"><h2>트레이너 메모</h2><textarea id="memo" rows="3" placeholder="상담 내용, 통증 부위, 다음 목표 등을 적어 두세요.">${esc(t.memo || '')}</textarea><div class="row noprint" style="justify-content:flex-end;margin-top:8px"><span class="mute" id="ms" style="font-size:12.5px"></span></div></section>`}
   <p class="mute" style="font-size:12px;margin-top:14px">이 결과지는 사진 속 관절 위치로 계산한 운동 지도용 참고 자료이며 의학적 진단이 아닙니다. 통증이 있거나 차이가 크면 전문 의료진과 상담하세요.</p>`;
 
   // 사진
@@ -625,7 +719,9 @@ async function viewResult(id, tid) {
   };
   drawItems('all');
   $('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('#tabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawItems(b.dataset.f); };
-  $('#back').onclick = () => go({ name: 'member', id });
+  $('#back').onclick = () => go(isMember() ? { name: 'home' } : { name: 'member', id });
+  $('#prt').onclick = () => { try { window.print(); } catch { toast('이 화면에서는 인쇄가 막혀 있어요.'); } };
+  if (isMember()) return;
   $('#re').onclick = () => go({ name: 'capture', id });
   $('#prt').onclick = () => { try { window.print(); } catch { toast('이 화면에서는 인쇄가 막혀 있어요. 앱을 브라우저에서 직접 열면 인쇄할 수 있어요.'); } };
   $('#edit').onclick = () => editTest(m, t);
@@ -661,4 +757,3 @@ if (!initFirebase()) {
 } else {
   F.onAuthStateChanged(auth, u => { if (booting) return; const k = u?.uid || ''; if (k && (me?.uid === k || handling === k)) return; handling = k; onUser(u).finally(() => { if (handling === k) handling = null; }); });
 }
-loadPoser().catch(() => { });
