@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=10';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=11';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=10';
-import { HERO_SVG } from './hero.js?v=10';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=10';
+import { firebaseConfig } from './firebase-config.js?v=11';
+import { HERO_SVG } from './hero.js?v=11';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=11';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -142,7 +142,8 @@ async function viewLogin(msg = '') {
       <p id="le" class="lg-err">${esc(msg)}</p>
       <button class="pri lg-btn">${hasAdmin ? '로그인' : '관리자 계정 만들기'}</button>
     </form>
-    ${!hasAdmin ? '' : mem ? '<p class="lg-help">PIN 번호는 담당 트레이너에게 받을 수 있어요.</p>' : '<p class="lg-help">PIN 번호를 잊었다면 관리자에게 문의하세요.<br><button class="lg-link" id="legacy" type="button">이메일 계정으로 로그인</button></p>'}`);
+    ${!hasAdmin ? '' : mem ? '<p class="lg-help">PIN 번호는 담당 트레이너에게 받을 수 있어요.</p>' : '<p class="lg-help"><button class="lg-link" id="first" type="button" style="font-size:14px">처음 로그인하시나요? PIN 만들기</button><br>PIN 번호를 잊었다면 관리자에게 문의하세요.<br><button class="lg-link" id="legacy" type="button">이메일 계정으로 로그인</button></p>'}`);
+  $('#first') && ($('#first').onclick = () => firstPinView());
   app.querySelectorAll('.lg-tabs button').forEach(b => b.onclick = () => { loginMode = b.dataset.mode; localStorage.setItem('bm-login-mode', loginMode); viewLogin(); });
   $('#lf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
   $('#lf').onsubmit = async e => {
@@ -154,7 +155,11 @@ async function viewLogin(msg = '') {
     b.disabled = true;
     try {
       if (mem) { pendingName = name; await F.signInWithEmailAndPassword(auth, memberEmail(await loginKey(ph, 'mlogins')), pinPw(pin)); }
-      else if (hasAdmin) { pendingName = name; await F.signInWithEmailAndPassword(auth, phoneEmail(await loginKey(ph)), pinPw(pin)); }
+      else if (hasAdmin) {
+        pendingName = name;
+        try { await F.signInWithEmailAndPassword(auth, phoneEmail(await loginKey(ph)), pinPw(pin)); }
+        catch (err) { const inv = await getInvite(ph); if (inv && normName(inv.name) === normName(name)) { pendingName = null; return firstPinView({ name, ph, note: '아직 PIN을 만들지 않으셨어요. 사용할 PIN 번호를 정해 주세요.' }); } throw err; }
+      }
       else {
         booting = true;
         const cr = await F.createUserWithEmailAndPassword(auth, phoneEmail(ph), pinPw(pin));
@@ -169,6 +174,42 @@ async function viewLogin(msg = '') {
     }
   };
   $('#legacy') && ($('#legacy').onclick = () => legacyLogin());
+}
+async function getInvite(ph) { try { const s = await F.getDoc(D('invites', ph)); return s.exists() ? s.data() : null; } catch { return null; } }
+// 관리자가 이름·연락처만 등록한 트레이너가 처음 들어와 본인 PIN 만들기
+function firstPinView(pre = {}) {
+  loginShell(`<h1>처음 로그인</h1><p class="lg-sub">${esc(pre.note || '관리자가 등록한 이름과 연락처를 넣고, 앞으로 쓸 PIN 번호를 정해 주세요.')}</p>
+    <form id="lf" autocomplete="on">
+      <label>이름<input name="name" required maxlength="20" autocomplete="name" placeholder="홍길동" value="${esc(pre.name || '')}"></label>
+      <label>연락처<input name="phone" required inputmode="tel" autocomplete="tel" placeholder="010-1234-5678" value="${esc(fmtPhone(pre.ph || ''))}"></label>
+      <label>새 PIN 번호 (숫자 4~6자리)<input name="pin" type="password" required inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="••••"></label>
+      <label>새 PIN 번호 확인<input name="pin2" type="password" required inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="••••"></label>
+      <p id="le" class="lg-err"></p><button class="pri lg-btn">PIN 만들고 시작하기</button></form>
+    <p class="lg-help"><button class="lg-link" id="back" type="button">로그인으로 돌아가기</button></p>`);
+  $('#back').onclick = () => viewLogin();
+  $('#lf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); $('#le').textContent = '';
+    const name = f.get('name').trim(), ph = digits(f.get('phone')), pin = f.get('pin');
+    if (!validPhone(ph)) { $('#le').textContent = '연락처를 010으로 시작하는 번호로 입력해 주세요.'; return; }
+    if (!validPin(pin)) { $('#le').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    if (pin !== f.get('pin2')) { $('#le').textContent = 'PIN 번호 확인이 달라요.'; return; }
+    b.disabled = true;
+    const inv = await getInvite(ph);
+    if (!inv || normName(inv.name) !== normName(name)) { $('#le').textContent = '등록된 정보가 없어요. 이름과 연락처를 확인하거나 관리자에게 등록을 요청하세요.'; b.disabled = false; return; }
+    booting = true;
+    try {
+      const cr = await F.createUserWithEmailAndPassword(auth, phoneEmail(ph), pinPw(pin));
+      await F.setDoc(D('users', cr.user.uid), { name: inv.name, phone: ph, role: 'trainer', active: true, created: Date.now() });
+      await F.deleteDoc(D('invites', ph)).catch(() => { });
+      booting = false; await onUser(cr.user); toast('PIN 번호를 만들었어요. 다음부터는 이 PIN으로 로그인하세요.');
+    } catch (err) {
+      booting = false; console.error(err);
+      if (auth.currentUser) await F.signOut(auth).catch(() => { });
+      $('#le').textContent = err.code === 'auth/email-already-in-use' ? '이미 PIN을 만든 연락처예요. 로그인 화면에서 들어오세요. PIN을 잊었다면 관리자에게 재발급을 요청하세요.' : authMsg(err);
+      b.disabled = false;
+    }
+  };
 }
 function legacyLogin() {
   loginShell(`<h1>이메일 로그인</h1><p class="lg-sub">처음에 이메일로 만든 관리자 계정용이에요. 들어오면 연락처 로그인으로 옮겨 드려요.</p>
@@ -309,6 +350,8 @@ async function viewTrainers() {
   const ms = await listMembers();
   const cnt = id => ms.filter(m => m.trainerId === id).length;
   const list = trainers.filter(t => !t.movedTo);
+  let invites = [];
+  try { invites = (await F.getDocs(F.collection(db, 'invites'))).docs.map(d => ({ phone: d.id, ...d.data() })); } catch (e) { console.error(e); }
   app.innerHTML = `
   <div class="trgrid">
     <section class="panel">
@@ -316,15 +359,15 @@ async function viewTrainers() {
       <form id="tf" style="display:grid;gap:10px">
         <label>이름<input name="name" required maxlength="20"></label>
         <label>연락처<input name="phone" required inputmode="tel" placeholder="010-1234-5678" autocomplete="off"></label>
-        <label>처음 PIN 번호 (숫자 4~6자리)<input name="pin" required inputmode="numeric" maxlength="6" autocomplete="off"></label>
         <p id="te" style="color:var(--bad);margin:0;font-size:13px"></p>
-        <button class="pri">계정 만들기</button>
+        <button class="pri">트레이너 등록</button>
       </form>
-      <p class="mute" style="font-size:13px;margin:12px 0 0">트레이너는 이름·연락처·PIN으로 로그인하고, 오른쪽 위 "내 계정"에서 PIN을 바꿀 수 있어요. 본인 담당 회원만 보여요.</p>
+      <p class="mute" style="font-size:13px;margin:12px 0 0">등록하면 트레이너가 앱의 <b>직원</b> 탭에서 "처음 로그인하시나요?"를 눌러 이름·연락처를 넣고 <b>본인 PIN 번호를 직접</b> 정해요. 그 뒤로는 본인 담당 회원만 보여요.</p>
     </section>
     <section class="panel">
-      <h2>계정 목록 <span class="mute" style="font-size:14px">${list.length}명</span></h2>
+      <h2>계정 목록 <span class="mute" style="font-size:14px">${list.length + invites.length}명</span></h2>
       <div style="overflow-x:auto"><table><thead><tr><th>이름</th><th>연락처</th><th>담당 회원</th><th>상태</th><th></th></tr></thead><tbody>
+      ${invites.map(v => `<tr><td><b>${esc(v.name)}</b></td><td style="font-size:13px;white-space:nowrap">${esc(fmtPhone(v.phone))}</td><td>-</td><td><span class="tag t-warn">PIN 설정 대기</span></td><td><div class="row" style="justify-content:flex-end"><button class="sm ghost" data-iv="${esc(v.phone)}">등록 취소</button></div></td></tr>`).join('')}
       ${list.map(t => `<tr><td><b>${esc(t.name)}</b>${t.role === 'admin' ? ' <span class="tag t-warn">관리자</span>' : ''}</td><td style="font-size:13px;white-space:nowrap">${esc(fmtPhone(t.phone) || '-')}</td><td>${cnt(t.uid)}명</td><td>${t.active === false ? '<span class="tag t-bad">중지</span>' : '<span class="tag t-ok">사용 중</span>'}</td>
         <td>${t.role === 'admin' ? '' : `<div class="row" style="gap:6px;justify-content:flex-end"><button class="sm ghost" data-rn="${esc(t.uid)}">이름</button><button class="sm ghost" data-rp="${esc(t.uid)}">PIN 재발급</button><button class="sm" data-ac="${esc(t.uid)}">${t.active === false ? '다시 사용' : '사용 중지'}</button></div>`}</td></tr>`).join('')}
       </tbody></table></div>
@@ -334,18 +377,18 @@ async function viewTrainers() {
   $('#tf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
   $('#tf').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); $('#te').textContent = '';
-    const name = f.get('name').trim(), ph = digits(f.get('phone')), pin = f.get('pin').trim();
+    const name = f.get('name').trim(), ph = digits(f.get('phone'));
     if (!validPhone(ph)) { $('#te').textContent = '연락처를 010으로 시작하는 번호로 입력해 주세요.'; return; }
-    if (!validPin(pin)) { $('#te').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    if (trainers.some(t => t.phone === ph && !t.movedTo)) { $('#te').textContent = '이미 계정이 있는 연락처예요. PIN을 잊었다면 목록에서 "PIN 재발급"을 쓰세요.'; return; }
     b.disabled = true;
     try {
-      const nu = await createStaffAuth(ph, pin);
-      await F.setDoc(D('users', nu), { name, phone: ph, role: 'trainer', active: true, created: Date.now() });
-      toast(`${name} 트레이너 계정을 만들었어요.`); viewTrainers();
-    } catch (err) { console.error(err); $('#te').textContent = err.code === 'auth/email-already-in-use' ? '이미 등록된 연락처예요. 목록에서 "PIN 재발급"을 쓰세요.' : authMsg(err); b.disabled = false; }
+      await F.setDoc(D('invites', ph), { name, created: Date.now() });
+      toast(`${name} 트레이너를 등록했어요. 본인이 PIN을 정하면 바로 쓸 수 있어요.`); viewTrainers();
+    } catch (err) { console.error(err); $('#te').textContent = authMsg(err); b.disabled = false; }
   };
   app.querySelector('table').onclick = async e => {
-    const ac = e.target.closest('[data-ac]'), rp = e.target.closest('[data-rp]'), rn = e.target.closest('[data-rn]');
+    const ac = e.target.closest('[data-ac]'), rp = e.target.closest('[data-rp]'), rn = e.target.closest('[data-rn]'), iv = e.target.closest('[data-iv]');
+    if (iv && await ask('이 트레이너 등록을 취소할까요?')) { await F.deleteDoc(D('invites', iv.dataset.iv)); viewTrainers(); }
     if (ac) { const t = trainers.find(x => x.uid === ac.dataset.ac); const on = t.active === false; if (on || await ask(`${t.name} 트레이너의 사용을 중지할까요?`)) { await F.updateDoc(D('users', t.uid), { active: on }); viewTrainers(); } }
     if (rp) {
       const t = trainers.find(x => x.uid === rp.dataset.rp);

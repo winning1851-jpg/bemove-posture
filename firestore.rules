@@ -7,6 +7,7 @@ service cloud.firestore {
     function userDoc() { return /databases/$(database)/documents/users/$(request.auth.uid); }
     function isActive() { return signedIn() && exists(userDoc()) && get(userDoc()).data.active == true; }
     function isMemberOf(mid) { return signedIn() && get(/databases/$(database)/documents/members/$(mid)).data.get('appUid', '') == request.auth.uid; }
+    function inviteDoc(ph) { return /databases/$(database)/documents/invites/$(ph); }
     function ownsMember(mid) { return get(/databases/$(database)/documents/members/$(mid)).data.trainerId == request.auth.uid; }
 
     // 관리자 지정: 처음 한 번 만들고, 이후엔 관리자 본인만 (로그인 방식 이전용) 바꿀 수 있음
@@ -31,11 +32,24 @@ service cloud.firestore {
       allow write: if isAdmin() || isActive();
     }
 
+    // 관리자가 이름·연락처만 등록한 트레이너 (본인이 처음 로그인할 때 PIN을 정함)
+    match /invites/{phone} {
+      allow get: if true;
+      allow list, create, update: if isAdmin();
+      allow delete: if isAdmin() || (signedIn() && request.auth.token.email == phone + '@staff.bemove-posture.app');
+    }
+
     // 계정: 본인은 자기 정보만 읽기, 관리자는 전체 관리
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if isAdmin()
-        || (signedIn() && request.auth.uid == uid && request.resource.data.role == 'admin' && get(adminDoc()).data.uid == uid);
+        || (signedIn() && request.auth.uid == uid && request.resource.data.role == 'admin' && get(adminDoc()).data.uid == uid)
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.keys().hasOnly(['name', 'phone', 'role', 'active', 'created'])
+            && request.resource.data.role == 'trainer' && request.resource.data.active == true
+            && request.auth.token.email == request.resource.data.phone + '@staff.bemove-posture.app'
+            && exists(inviteDoc(request.resource.data.phone))
+            && get(inviteDoc(request.resource.data.phone)).data.name == request.resource.data.name);
       allow update, delete: if isAdmin();
     }
 
