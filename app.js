@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=8';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=9';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=8';
-import { HERO_SVG } from './hero.js?v=8';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=8';
+import { firebaseConfig } from './firebase-config.js?v=9';
+import { HERO_SVG } from './hero.js?v=9';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=9';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -102,6 +102,7 @@ function renderHeader() {
   document.body.classList.toggle('out', !me);
 }
 function loginShell(inner) {
+  window.__booted = true;
   const ecg = flip => `<svg class="ecg" viewBox="0 0 120 24" aria-hidden="true"${flip ? ' style="transform:scaleX(-1)"' : ''}><path d="M0 12h52l6-9 7 18 6-14 4 5h45" fill="none" stroke="#ff7a2e" stroke-width="2" stroke-linejoin="round"/></svg>`;
   app.innerHTML = `<div class="lg">
     <section class="lg-hero">
@@ -119,7 +120,7 @@ function loginShell(inner) {
 }
 async function viewLogin(msg = '') {
   let hasAdmin = true;
-  try { hasAdmin = (await F.getDoc(D('config', 'admin'))).exists(); } catch { }
+  try { hasAdmin = await Promise.race([F.getDoc(D('config', 'admin')).then(s => s.exists()), new Promise(r => setTimeout(() => r(true), 6000))]); } catch { }
   loginShell(`
     <h1>${hasAdmin ? '로그인' : '처음 설정'}</h1>
     <p class="lg-sub">${hasAdmin ? '이름과 연락처, PIN 번호로 들어오세요.' : '여기서 만든 계정이 전체 관리자가 됩니다.'}</p>
@@ -331,6 +332,7 @@ async function viewTrainers() {
 let filterTrainer = 'all';
 const HEX_LOGO = LOGO_FULL;
 async function viewHome() {
+  window.__booted = true;
   app.innerHTML = '<p class="mute">불러오는 중…</p>';
   let ms = [];
   try { ms = await listMembers(); } catch (e) { console.error(e); app.innerHTML = '<p style="color:var(--bad)">회원 목록을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.</p>'; return; }

@@ -175,7 +175,19 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   <button class="sm" id="acctBtn" hidden>내 계정</button>
 </header>
 <main id="app"><p class="mute">불러오는 중…</p></main>
-<script type="module" src="app.js?v=8"></script>
+<script>
+(function(){
+  var ua=navigator.userAgent||'';
+  // 카카오톡 안에서 열면 사파리/기본 브라우저로 넘김
+  if(/KAKAOTALK/i.test(ua)&&!/[?&]inapp/.test(location.search)){location.href='kakaotalk://web/openExternal?url='+encodeURIComponent(location.href);}
+  window.__bootErr=function(m){var a=document.getElementById('app');if(!a||window.__booted)return;
+    a.innerHTML='<div style="max-width:520px;margin:40px auto;padding:22px;border:1px solid #444;border-radius:16px;background:#2c2c2c;line-height:1.6"><b style="font-size:18px">앱을 여는 중 문제가 생겼어요</b><p style="color:#bbb;margin:8px 0">카카오톡·인스타그램 안에서 열었다면 오른쪽 아래(또는 위) 메뉴에서 <b>Safari로 열기</b>를 눌러 주세요. 계속 안 되면 이 화면을 캡처해서 보내 주세요.</p><p style="color:#f2a27a;font-size:12px;word-break:break-all">'+String(m).replace(/</g,'&lt;')+'</p><p style="color:#777;font-size:11px;word-break:break-all">'+ua.replace(/</g,'&lt;')+'</p><button onclick="location.reload()" style="margin-top:6px;padding:10px 18px;border-radius:10px;border:0;background:#f26a2e;color:#fff;font-weight:700">다시 시도</button></div>';};
+  window.addEventListener('error',function(e){__bootErr((e.message||'error')+' @'+(e.filename||'').split('/').pop()+':'+(e.lineno||''))});
+  window.addEventListener('unhandledrejection',function(e){__bootErr('promise: '+((e.reason&&(e.reason.message||e.reason))||''))});
+  setTimeout(function(){if(!window.__booted)__bootErr('시간 초과 (15초 동안 화면을 못 띄움)')},15000);
+})();
+</script>
+<script type="module" src="app.js?v=9"></script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body>
 </html>
