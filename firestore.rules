@@ -8,11 +8,19 @@ service cloud.firestore {
     function isActive() { return signedIn() && exists(userDoc()) && get(userDoc()).data.active == true; }
     function ownsMember(mid) { return get(/databases/$(database)/documents/members/$(mid)).data.trainerId == request.auth.uid; }
 
-    // 관리자 지정: 처음 한 번만 만들 수 있고 바꿀 수 없음
+    // 관리자 지정: 처음 한 번 만들고, 이후엔 관리자 본인만 (로그인 방식 이전용) 바꿀 수 있음
     match /config/admin {
       allow read: if true;
       allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if false;
+      allow update: if isAdmin() && request.resource.data.keys().hasOnly(['uid']);
+      allow delete: if false;
+    }
+
+    // 연락처별 PIN 재발급 순번 (로그인할 때 필요해서 하나씩만 읽기 허용, 목록 조회는 막음)
+    match /logins/{phone} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if isAdmin();
     }
 
     // 계정: 본인은 자기 정보만 읽기, 관리자는 전체 관리

@@ -83,74 +83,174 @@ const trainerOptions = sel => trainers.filter(t => t.active !== false).map(t => 
 const AUTH_ERR = { 'auth/invalid-credential': '이메일이나 비밀번호가 맞지 않아요.', 'auth/wrong-password': '비밀번호가 맞지 않아요.', 'auth/user-not-found': '등록되지 않은 이메일이에요.', 'auth/email-already-in-use': '이미 쓰고 있는 이메일이에요.', 'auth/weak-password': '비밀번호는 6자 이상이어야 해요.', 'auth/invalid-email': '이메일 형식이 맞지 않아요.', 'auth/too-many-requests': '시도가 너무 많아요. 잠시 뒤 다시 해 주세요.', 'auth/network-request-failed': '인터넷 연결을 확인해 주세요.', 'auth/requires-recent-login': '보안을 위해 다시 로그인한 뒤 바꿔 주세요.' };
 const authMsg = e => AUTH_ERR[e?.code] || '문제가 생겼어요: ' + (e?.code || e?.message || '');
 
-/* ---------------- 로그인 ---------------- */
+/* ---------------- 로그인 (이름 + 연락처 + PIN) ---------------- */
+const digits = s => String(s || '').replace(/\D/g, '');
+const fmtPhone = d => { d = digits(d); return d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : d; };
+const phoneEmail = k => `${String(k).replace(/[^0-9r]/g, '')}@staff.bemove-posture.app`;
+const pinPw = p => `bm${p}pc`;
+const normName = s => String(s || '').replace(/\s/g, '');
+const validPhone = d => /^01\d{8,9}$/.test(digits(d));
+const validPin = p => /^\d{4,6}$/.test(p);
+let pendingName = null;
+
 function renderHeader() {
   $('#who').innerHTML = me ? `<span class="mute" style="font-size:13px">${esc(me.name)} · ${isAdmin() ? '관리자' : '트레이너'}</span>` : '';
   $('#homeBtn').hidden = !me; $('#acctBtn').hidden = !me; $('#trBtn').hidden = !isAdmin();
+  document.querySelector('header').hidden = !me;
+  document.body.classList.toggle('out', !me);
+}
+const EMBLEM = `<svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="eg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a4c"/><stop offset="1" stop-color="#e2521a"/></linearGradient></defs>
+  <rect x="6" y="6" width="108" height="108" rx="28" fill="url(#eg)"/>
+  <circle cx="60" cy="31" r="8" fill="#fff"/>
+  <path d="M60 41v30M60 71l-14 22M60 71l14 22M42 54l18-6 18 6" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M60 18v84" stroke="#fff" stroke-opacity=".35" stroke-width="1.5" stroke-dasharray="3 4"/></svg>`;
+function loginShell(inner) {
+  app.innerHTML = `<div class="lg">
+    <div class="lg-art" aria-hidden="true"><svg viewBox="0 0 400 800" preserveAspectRatio="xMidYMid meet"><g stroke="#f26a2e" fill="none" stroke-linecap="round">
+      <path d="M200 40v720" stroke-opacity=".25" stroke-dasharray="6 10"/>
+      <g stroke-width="3" stroke-opacity=".55"><circle cx="200" cy="150" r="34"/><path d="M200 184v190M130 250l70-26 70 26M200 374l-50 170 -6 150M200 374l50 170 6 150"/></g>
+      <g fill="#f26a2e" stroke="none"><circle cx="130" cy="250" r="7"/><circle cx="270" cy="250" r="7"/><circle cx="200" cy="374" r="7"/><circle cx="150" cy="544" r="7"/><circle cx="250" cy="544" r="7"/><circle cx="144" cy="694" r="7"/><circle cx="256" cy="694" r="7"/></g>
+      <path d="M90 250h220M110 374h180" stroke-opacity=".3"/></g></svg></div>
+    <div class="lg-card">
+      <div class="lg-brand">${EMBLEM}<div><b>BE:MOVE GYM</b><span>천곡점 · POSTURE LAB</span></div></div>
+      ${inner}
+      <p class="lg-foot">비무브짐 천곡점 직원 전용 · 체형분석 시스템</p>
+    </div></div>`;
 }
 async function viewLogin(msg = '') {
   let hasAdmin = true;
   try { hasAdmin = (await F.getDoc(D('config', 'admin'))).exists(); } catch { }
-  app.innerHTML = `
-  <section class="panel" style="max-width:420px;margin:40px auto">
-    <h2>${hasAdmin ? '로그인' : '처음 설정 · 관리자 계정 만들기'}</h2>
-    ${hasAdmin ? '' : '<p class="mute" style="font-size:13px;margin-top:0">처음 한 번만 나오는 화면이에요. 여기서 만든 계정이 전체 관리자가 됩니다.</p>'}
-    <form id="lf" style="display:grid;gap:10px">
-      ${hasAdmin ? '' : '<label>이름<input name="name" required maxlength="20" autocomplete="name"></label>'}
-      <label>이메일<input name="email" type="email" required autocomplete="username"></label>
-      <label>비밀번호<input name="pw" type="password" required minlength="6" autocomplete="${hasAdmin ? 'current-password' : 'new-password'}"></label>
-      <p id="le" style="color:var(--bad);margin:0;font-size:13px">${esc(msg)}</p>
-      <button class="pri">${hasAdmin ? '로그인' : '관리자 계정 만들기'}</button>
+  loginShell(`
+    <h1>${hasAdmin ? '로그인' : '처음 설정'}</h1>
+    <p class="lg-sub">${hasAdmin ? '이름과 연락처, PIN 번호로 들어오세요.' : '여기서 만든 계정이 전체 관리자가 됩니다.'}</p>
+    <form id="lf" autocomplete="on">
+      <label>이름<input name="name" required maxlength="20" autocomplete="name" placeholder="홍길동"></label>
+      <label>연락처<input name="phone" required inputmode="tel" autocomplete="tel" placeholder="010-1234-5678"></label>
+      <label>PIN 번호 (숫자 4~6자리)<input name="pin" type="password" required inputmode="numeric" pattern="\\d{4,6}" maxlength="6" autocomplete="${hasAdmin ? 'current-password' : 'new-password'}" placeholder="••••"></label>
+      ${hasAdmin ? '' : '<label>PIN 번호 확인<input name="pin2" type="password" required inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="••••"></label>'}
+      <p id="le" class="lg-err">${esc(msg)}</p>
+      <button class="pri lg-btn">${hasAdmin ? '로그인' : '관리자 계정 만들기'}</button>
     </form>
-    ${hasAdmin ? '<button class="ghost sm" id="fp" style="margin-top:10px">비밀번호를 잊었어요</button>' : ''}
-  </section>`;
+    ${hasAdmin ? '<p class="lg-help">PIN 번호를 잊었다면 관리자에게 문의하세요.<br><button class="lg-link" id="legacy" type="button">이메일 계정으로 로그인</button></p>' : ''}`);
+  $('#lf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
   $('#lf').onsubmit = async e => {
-    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); b.disabled = true; $('#le').textContent = '';
+    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); $('#le').textContent = '';
+    const name = f.get('name').trim(), ph = digits(f.get('phone')), pin = f.get('pin');
+    if (!validPhone(ph)) { $('#le').textContent = '연락처를 010으로 시작하는 번호로 입력해 주세요.'; return; }
+    if (!validPin(pin)) { $('#le').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    if (!hasAdmin && pin !== f.get('pin2')) { $('#le').textContent = 'PIN 번호 확인이 달라요.'; return; }
+    b.disabled = true;
     try {
-      if (hasAdmin) await F.signInWithEmailAndPassword(auth, f.get('email').trim(), f.get('pw'));
+      if (hasAdmin) { pendingName = name; await F.signInWithEmailAndPassword(auth, phoneEmail(await loginKey(ph)), pinPw(pin)); }
       else {
-        bootName = f.get('name').trim(); booting = true;
-        const cr = await F.createUserWithEmailAndPassword(auth, f.get('email').trim(), f.get('pw'));
+        booting = true;
+        const cr = await F.createUserWithEmailAndPassword(auth, phoneEmail(ph), pinPw(pin));
         await F.setDoc(D('config', 'admin'), { uid: cr.user.uid });
-        await F.setDoc(D('users', cr.user.uid), { name: bootName, email: cr.user.email, role: 'admin', active: true, created: Date.now() });
+        await F.setDoc(D('users', cr.user.uid), { name, phone: ph, role: 'admin', active: true, created: Date.now() });
         booting = false; await onUser(cr.user);
       }
-    } catch (err) { booting = false; console.error(err); $('#le').textContent = authMsg(err); b.disabled = false; }
+    } catch (err) {
+      booting = false; pendingName = null; console.error(err);
+      $('#le').textContent = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'].includes(err.code) ? '이름, 연락처, PIN 번호를 다시 확인해 주세요.' : err.code === 'auth/email-already-in-use' ? '이미 등록된 연락처예요.' : authMsg(err);
+      b.disabled = false;
+    }
   };
-  $('#fp') && ($('#fp').onclick = async () => {
-    const em = $('#lf').email.value.trim(); if (!em) { $('#le').textContent = '이메일을 먼저 입력해 주세요.'; return; }
-    try { await F.sendPasswordResetEmail(auth, em); toast('비밀번호 재설정 메일을 보냈어요.'); } catch (err) { $('#le').textContent = authMsg(err); }
-  });
+  $('#legacy') && ($('#legacy').onclick = () => legacyLogin());
 }
-let bootName = '', booting = false, handling = null;
+function legacyLogin() {
+  loginShell(`<h1>이메일 로그인</h1><p class="lg-sub">처음에 이메일로 만든 관리자 계정용이에요. 들어오면 연락처 로그인으로 옮겨 드려요.</p>
+    <form id="lf"><label>이메일<input name="email" type="email" required autocomplete="username"></label>
+    <label>비밀번호<input name="pw" type="password" required autocomplete="current-password"></label>
+    <p id="le" class="lg-err"></p><button class="pri lg-btn">로그인</button></form>
+    <p class="lg-help"><button class="lg-link" id="back" type="button">이름·연락처 로그인으로 돌아가기</button></p>`);
+  $('#back').onclick = () => viewLogin();
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    try { await F.signInWithEmailAndPassword(auth, f.get('email').trim(), f.get('pw')); }
+    catch (err) { $('#le').textContent = authMsg(err); }
+  };
+}
+let booting = false, handling = null;
 async function onUser(user) {
   if (!user) { me = null; renderHeader(); return viewLogin(); }
   let s;
   for (let i = 0; i < 3; i++) { try { s = await F.getDoc(D('users', user.uid)); if (s.exists()) break; } catch { } await new Promise(r => setTimeout(r, 600)); }
+  const nm = pendingName; pendingName = null;
   if (!s?.exists() || s.data().active === false) {
     await F.signOut(auth); me = null; renderHeader();
     return viewLogin(s?.exists() ? '사용이 중지된 계정이에요. 관리자에게 문의하세요.' : '등록되지 않은 계정이에요. 관리자에게 계정을 받아 주세요.');
   }
+  if (nm != null && normName(nm) !== normName(s.data().name)) {
+    await F.signOut(auth); me = null; renderHeader();
+    return viewLogin('이름, 연락처, PIN 번호를 다시 확인해 주세요.');
+  }
   me = { uid: user.uid, email: user.email, ...s.data() };
   await loadTrainers().catch(() => { trainers = [me]; });
-  renderHeader(); route = { name: 'home' }; render();
+  renderHeader();
+  if (!me.phone) return migrateAccount();
+  route = { name: 'home' }; render();
+}
+// 새 계정(연락처 로그인)을 다른 앱 인스턴스로 만들어 관리자 로그인 상태를 유지
+const createStaffAuth = (ph, pin) => createStaffAuthKey(digits(ph), pin);
+async function loginKey(ph) { try { const s = await F.getDoc(D('logins', ph)); const r = s.exists() ? s.data().rev : 0; return r ? `${ph}r${r}` : ph; } catch { return ph; } }
+async function createStaffAuthKey(key, pin) {
+  const sec = F.initializeApp(fbApp.options, 'sec' + Date.now());
+  try {
+    const sa = F.getAuth(sec);
+    if (EMU) F.connectAuthEmulator(sa, 'http://127.0.0.1:9099', { disableWarnings: true });
+    await F.setPersistence(sa, F.inMemoryPersistence);
+    const cr = await F.createUserWithEmailAndPassword(sa, phoneEmail(key), pinPw(pin));
+    await F.signOut(sa); return cr.user.uid;
+  } finally { F.deleteApp(sec).catch(() => { }); }
+}
+async function moveMembers(fromUid, toUid, toName) {
+  const s = await F.getDocs(F.query(F.collection(db, 'members'), F.where('trainerId', '==', fromUid)));
+  for (const d of s.docs) await F.updateDoc(d.ref, { trainerId: toUid, trainerName: toName });
+}
+// 이메일로 만든 기존 관리자 계정을 연락처 로그인으로 옮기기
+function migrateAccount() {
+  loginShell(`<h1>로그인 방식 바꾸기</h1><p class="lg-sub">${esc(me.name)} 님, 앞으로는 이름·연락처·PIN으로 로그인해요. 연락처와 PIN을 정해 주세요.</p>
+    <form id="mf"><label>이름<input name="name" required maxlength="20" value="${esc(me.name)}"></label>
+    <label>연락처<input name="phone" required inputmode="tel" placeholder="010-1234-5678"></label>
+    <label>새 PIN 번호 (숫자 4~6자리)<input name="pin" type="password" required inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
+    <label>PIN 번호 확인<input name="pin2" type="password" required inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
+    <p id="le" class="lg-err"></p><button class="pri lg-btn">바꾸고 다시 로그인</button></form>`);
+  $('#mf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
+  $('#mf').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button');
+    const name = f.get('name').trim(), ph = digits(f.get('phone')), pin = f.get('pin');
+    if (!validPhone(ph)) { $('#le').textContent = '연락처를 010으로 시작하는 번호로 입력해 주세요.'; return; }
+    if (!validPin(pin) || pin !== f.get('pin2')) { $('#le').textContent = 'PIN 번호는 숫자 4~6자리이고, 두 번 똑같이 입력해야 해요.'; return; }
+    b.disabled = true;
+    try {
+      const nu = await createStaffAuth(ph, pin);
+      await F.setDoc(D('users', nu), { name, phone: ph, role: me.role, active: true, created: Date.now() });
+      await moveMembers(me.uid, nu, name);
+      await F.updateDoc(D('users', me.uid), { active: false, movedTo: nu });
+      if (isAdmin()) await F.updateDoc(D('config', 'admin'), { uid: nu });
+      await F.signOut(auth);
+      pendingName = name; await F.signInWithEmailAndPassword(auth, phoneEmail(ph), pinPw(pin));
+      toast('이제 이름·연락처·PIN으로 로그인하면 돼요.', 4000);
+    } catch (err) { console.error(err); $('#le').textContent = err.code === 'auth/email-already-in-use' ? '이미 등록된 연락처예요.' : authMsg(err); b.disabled = false; }
+  };
 }
 function accountMenu() {
   const d = document.createElement('div'); d.className = 'modal';
-  d.innerHTML = `<div><h2>내 계정</h2><p class="mute" style="margin-top:0">${esc(me.name)} · ${esc(me.email)} · ${isAdmin() ? '관리자' : '트레이너'}</p>
-    <form id="pwf" style="display:grid;gap:10px"><b>비밀번호 바꾸기</b>
-      <label>지금 비밀번호<input name="old" type="password" required autocomplete="current-password"></label>
-      <label>새 비밀번호 (6자 이상)<input name="pw" type="password" required minlength="6" autocomplete="new-password"></label>
+  d.innerHTML = `<div><h2>내 계정</h2><p class="mute" style="margin-top:0">${esc(me.name)} · ${esc(fmtPhone(me.phone))} · ${isAdmin() ? '관리자' : '트레이너'}</p>
+    <form id="pwf" style="display:grid;gap:10px"><b>PIN 번호 바꾸기</b>
+      <label>지금 PIN<input name="old" type="password" required inputmode="numeric" maxlength="6" autocomplete="current-password"></label>
+      <label>새 PIN (숫자 4~6자리)<input name="pin" type="password" required inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
       <p id="pe" style="color:var(--bad);margin:0;font-size:13px"></p>
-      <button class="pri">비밀번호 바꾸기</button></form>
+      <button class="pri">PIN 바꾸기</button></form>
     <div class="row" style="justify-content:space-between;margin-top:16px"><button class="ghost" id="cx">닫기</button><button id="lo">로그아웃</button></div></div>`;
   document.body.append(d);
   d.querySelector('#cx').onclick = () => d.remove();
   d.querySelector('#lo').onclick = async () => { d.remove(); await F.signOut(auth); };
   d.querySelector('#pwf').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target);
-    try { await F.reauthenticateWithCredential(auth.currentUser, F.EmailAuthProvider.credential(me.email, f.get('old'))); await F.updatePassword(auth.currentUser, f.get('pw')); d.remove(); toast('비밀번호를 바꿨어요.'); }
-    catch (err) { d.querySelector('#pe').textContent = authMsg(err); }
+    if (!validPin(f.get('pin'))) { d.querySelector('#pe').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    try { await F.reauthenticateWithCredential(auth.currentUser, F.EmailAuthProvider.credential(auth.currentUser.email, pinPw(f.get('old')))); await F.updatePassword(auth.currentUser, pinPw(f.get('pin'))); d.remove(); toast('PIN 번호를 바꿨어요.'); }
+    catch (err) { d.querySelector('#pe').textContent = ['auth/invalid-credential', 'auth/wrong-password'].includes(err.code) ? '지금 PIN 번호가 맞지 않아요.' : authMsg(err); }
   };
 }
 
@@ -159,48 +259,64 @@ async function viewTrainers() {
   await loadTrainers();
   const ms = await listMembers();
   const cnt = id => ms.filter(m => m.trainerId === id).length;
+  const list = trainers.filter(t => !t.movedTo);
   app.innerHTML = `
   <div class="trgrid">
     <section class="panel">
       <h2>트레이너 계정 추가</h2>
       <form id="tf" style="display:grid;gap:10px">
         <label>이름<input name="name" required maxlength="20"></label>
-        <label>로그인 이메일<input name="email" type="email" required autocomplete="off"></label>
-        <label>처음 비밀번호 (6자 이상)<input name="pw" type="text" required minlength="6" autocomplete="off"></label>
+        <label>연락처<input name="phone" required inputmode="tel" placeholder="010-1234-5678" autocomplete="off"></label>
+        <label>처음 PIN 번호 (숫자 4~6자리)<input name="pin" required inputmode="numeric" maxlength="6" autocomplete="off"></label>
         <p id="te" style="color:var(--bad);margin:0;font-size:13px"></p>
         <button class="pri">계정 만들기</button>
       </form>
-      <p class="mute" style="font-size:13px;margin:12px 0 0">트레이너에게 이메일과 처음 비밀번호를 알려 주세요. 로그인 후 오른쪽 위 "내 계정"에서 비밀번호를 바꿀 수 있어요. 트레이너는 본인 담당 회원만 볼 수 있어요.</p>
+      <p class="mute" style="font-size:13px;margin:12px 0 0">트레이너는 이름·연락처·PIN으로 로그인하고, 오른쪽 위 "내 계정"에서 PIN을 바꿀 수 있어요. 본인 담당 회원만 보여요.</p>
     </section>
     <section class="panel">
-      <h2>계정 목록 <span class="mute" style="font-size:14px">${trainers.length}명</span></h2>
-      <div style="overflow-x:auto"><table><thead><tr><th>이름</th><th>이메일</th><th>담당 회원</th><th>상태</th><th></th></tr></thead><tbody>
-      ${trainers.map(t => `<tr><td><b>${esc(t.name)}</b>${t.role === 'admin' ? ' <span class="tag t-warn">관리자</span>' : ''}</td><td style="font-size:13px">${esc(t.email)}</td><td>${cnt(t.uid)}명</td><td>${t.active === false ? '<span class="tag t-bad">중지</span>' : '<span class="tag t-ok">사용 중</span>'}</td>
-        <td>${t.role === 'admin' ? '' : `<div class="row" style="gap:6px;justify-content:flex-end"><button class="sm ghost" data-rn="${esc(t.uid)}">이름</button><button class="sm ghost" data-rs="${esc(t.uid)}">비번 재설정 메일</button><button class="sm" data-ac="${esc(t.uid)}">${t.active === false ? '다시 사용' : '사용 중지'}</button></div>`}</td></tr>`).join('')}
+      <h2>계정 목록 <span class="mute" style="font-size:14px">${list.length}명</span></h2>
+      <div style="overflow-x:auto"><table><thead><tr><th>이름</th><th>연락처</th><th>담당 회원</th><th>상태</th><th></th></tr></thead><tbody>
+      ${list.map(t => `<tr><td><b>${esc(t.name)}</b>${t.role === 'admin' ? ' <span class="tag t-warn">관리자</span>' : ''}</td><td style="font-size:13px;white-space:nowrap">${esc(fmtPhone(t.phone) || '-')}</td><td>${cnt(t.uid)}명</td><td>${t.active === false ? '<span class="tag t-bad">중지</span>' : '<span class="tag t-ok">사용 중</span>'}</td>
+        <td>${t.role === 'admin' ? '' : `<div class="row" style="gap:6px;justify-content:flex-end"><button class="sm ghost" data-rn="${esc(t.uid)}">이름</button><button class="sm ghost" data-rp="${esc(t.uid)}">PIN 재발급</button><button class="sm" data-ac="${esc(t.uid)}">${t.active === false ? '다시 사용' : '사용 중지'}</button></div>`}</td></tr>`).join('')}
       </tbody></table></div>
-      <p class="mute" style="font-size:12.5px;margin:10px 0 0">퇴사한 트레이너는 "사용 중지"하면 로그인해도 아무것도 볼 수 없어요. 담당 회원은 회원 화면에서 다른 트레이너에게 넘겨 주세요.</p>
+      <p class="mute" style="font-size:12.5px;margin:10px 0 0">퇴사한 트레이너는 "사용 중지"하면 로그인할 수 없어요. 담당 회원은 회원 화면에서 다른 트레이너에게 넘겨 주세요.</p>
     </section>
   </div>`;
+  $('#tf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
   $('#tf').onsubmit = async e => {
-    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); b.disabled = true; $('#te').textContent = '';
-    const name = f.get('name').trim(), email = f.get('email').trim(), pw = f.get('pw');
-    let sec;
+    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); $('#te').textContent = '';
+    const name = f.get('name').trim(), ph = digits(f.get('phone')), pin = f.get('pin').trim();
+    if (!validPhone(ph)) { $('#te').textContent = '연락처를 010으로 시작하는 번호로 입력해 주세요.'; return; }
+    if (!validPin(pin)) { $('#te').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    b.disabled = true;
     try {
-      sec = F.initializeApp(fbApp.options, 'sec' + Date.now());
-      const sa = F.getAuth(sec);
-      if (EMU) F.connectAuthEmulator(sa, 'http://127.0.0.1:9099', { disableWarnings: true });
-      await F.setPersistence(sa, F.inMemoryPersistence);
-      const cr = await F.createUserWithEmailAndPassword(sa, email, pw);
-      await F.setDoc(D('users', cr.user.uid), { name, email, role: 'trainer', active: true, created: Date.now() });
-      await F.signOut(sa);
+      const nu = await createStaffAuth(ph, pin);
+      await F.setDoc(D('users', nu), { name, phone: ph, role: 'trainer', active: true, created: Date.now() });
       toast(`${name} 트레이너 계정을 만들었어요.`); viewTrainers();
-    } catch (err) { console.error(err); $('#te').textContent = authMsg(err); b.disabled = false; }
-    finally { if (sec) F.deleteApp(sec).catch(() => { }); }
+    } catch (err) { console.error(err); $('#te').textContent = err.code === 'auth/email-already-in-use' ? '이미 등록된 연락처예요. 목록에서 "PIN 재발급"을 쓰세요.' : authMsg(err); b.disabled = false; }
   };
   app.querySelector('table').onclick = async e => {
-    const ac = e.target.closest('[data-ac]'), rs = e.target.closest('[data-rs]'), rn = e.target.closest('[data-rn]');
+    const ac = e.target.closest('[data-ac]'), rp = e.target.closest('[data-rp]'), rn = e.target.closest('[data-rn]');
     if (ac) { const t = trainers.find(x => x.uid === ac.dataset.ac); const on = t.active === false; if (on || await ask(`${t.name} 트레이너의 사용을 중지할까요?`)) { await F.updateDoc(D('users', t.uid), { active: on }); viewTrainers(); } }
-    if (rs) { const t = trainers.find(x => x.uid === rs.dataset.rs); try { await F.sendPasswordResetEmail(auth, t.email); toast(`${t.email}로 재설정 메일을 보냈어요.`); } catch (err) { toast(authMsg(err)); } }
+    if (rp) {
+      const t = trainers.find(x => x.uid === rp.dataset.rp);
+      const d = document.createElement('div'); d.className = 'modal';
+      d.innerHTML = `<div><h2>PIN 재발급</h2><p class="mute" style="margin-top:0">${esc(t.name)} 트레이너의 새 PIN 번호를 정해 주세요. 담당 회원은 그대로 이어져요.</p><form style="display:grid;gap:10px"><input name="pin" required inputmode="numeric" maxlength="6" placeholder="숫자 4~6자리"><p class="err" style="color:var(--bad);margin:0;font-size:13px"></p><div class="row" style="justify-content:flex-end"><button type="button" class="ghost" id="cx">취소</button><button class="pri">재발급</button></div></form></div>`;
+      document.body.append(d); d.querySelector('#cx').onclick = () => d.remove();
+      d.querySelector('form').onsubmit = async ev => {
+        ev.preventDefault(); const pin = d.querySelector('input').value.trim(); if (!validPin(pin)) { d.querySelector('.err').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+        try {
+          // 같은 연락처로 새 로그인 계정을 만들 수 없어서 연락처 뒤에 순번을 붙인 계정으로 바꿔요
+          const n = (t.rev || 0) + 1, key = `${t.phone}r${n}`;
+          const nu = await createStaffAuthKey(key, pin);
+          await F.setDoc(D('users', nu), { name: t.name, phone: t.phone, role: 'trainer', active: t.active !== false, created: Date.now(), rev: n });
+          await F.setDoc(D('logins', t.phone), { rev: n });
+          await moveMembers(t.uid, nu, t.name);
+          await F.updateDoc(D('users', t.uid), { active: false, movedTo: nu });
+          d.remove(); toast('새 PIN 번호를 발급했어요.'); viewTrainers();
+        } catch (err) { console.error(err); d.querySelector('.err').textContent = authMsg(err); }
+      };
+    }
     if (rn) {
       const t = trainers.find(x => x.uid === rn.dataset.rn);
       const d = document.createElement('div'); d.className = 'modal';
