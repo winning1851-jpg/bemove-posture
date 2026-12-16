@@ -1,8 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=7';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=8';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=7';
-import { HERO_SVG } from './hero.js?v=7';
+import { firebaseConfig } from './firebase-config.js?v=8';
+import { HERO_SVG } from './hero.js?v=8';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=8';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -100,22 +101,18 @@ function renderHeader() {
   document.querySelector('header').hidden = !me;
   document.body.classList.toggle('out', !me);
 }
-const EMBLEM = `<svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="eg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a4c"/><stop offset="1" stop-color="#e2521a"/></linearGradient></defs>
-  <rect x="6" y="6" width="108" height="108" rx="28" fill="url(#eg)"/>
-  <circle cx="60" cy="31" r="8" fill="#fff"/>
-  <path d="M60 41v30M60 71l-14 22M60 71l14 22M42 54l18-6 18 6" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <path d="M60 18v84" stroke="#fff" stroke-opacity=".35" stroke-width="1.5" stroke-dasharray="3 4"/></svg>`;
 function loginShell(inner) {
   const ecg = flip => `<svg class="ecg" viewBox="0 0 120 24" aria-hidden="true"${flip ? ' style="transform:scaleX(-1)"' : ''}><path d="M0 12h52l6-9 7 18 6-14 4 5h45" fill="none" stroke="#ff7a2e" stroke-width="2" stroke-linejoin="round"/></svg>`;
   app.innerHTML = `<div class="lg">
     <section class="lg-hero">
+      <div class="lg-push">${PUSH_BEYOND}</div>
       <div class="lg-badge">${ecg(0)}<span>비무브짐 자체 체형분석 시스템</span>${ecg(1)}</div>
       <div class="lg-fig">${HERO_SVG}</div>
       <h2 class="lg-copy">같은 운동을 해도<br>효과가 다른 이유,<br><em>내 체형<svg viewBox="0 0 200 18" preserveAspectRatio="none" aria-hidden="true"><path d="M3 12 C60 4 120 2 197 7" stroke="#ff6a1f" stroke-width="5" fill="none" stroke-linecap="round"/></svg></em>에 있을 수 있습니다.</h2>
       <p class="lg-points"><span>정면 · 옆모습 · 뒷모습 AI 분석</span><span>16개 항목 자세 점수</span><span>맞춤 운동 처방</span></p>
     </section>
     <section class="lg-card">
-      <div class="lg-brand">${EMBLEM}<div><b>BE:MOVE GYM</b><span>천곡점 · POSTURE LAB</span></div></div>
+      <div class="lg-brand">${LOGO_FULL}<span>천곡점 · POSTURE LAB</span></div>
       ${inner}
       <p class="lg-foot">비무브짐 천곡점 직원 전용</p>
     </section></div>`;
@@ -332,9 +329,7 @@ async function viewTrainers() {
 
 /* ---------------- 화면: 처음 (회원 목록) ---------------- */
 let filterTrainer = 'all';
-const HEX_LOGO = `<svg viewBox="-14 0 128 118" aria-hidden="true"><g fill="none" stroke="#f26a2e" stroke-width="5" stroke-linejoin="round"><path d="M50 4 88 26v44L50 92 12 70V26Z"/></g>
-  <g fill="#f26a2e" font-family="Pretendard,sans-serif" font-weight="900" text-anchor="middle"><text x="50" y="40" font-size="24">B</text><text x="34" y="70" font-size="24">M</text><text x="66" y="70" font-size="24">G</text></g>
-  <text x="50" y="108" text-anchor="middle" fill="#f26a2e" font-family="Pretendard,sans-serif" font-weight="900" font-size="15" letter-spacing=".5">BE:MOVE GYM</text></svg>`;
+const HEX_LOGO = LOGO_FULL;
 async function viewHome() {
   app.innerHTML = '<p class="mute">불러오는 중…</p>';
   let ms = [];

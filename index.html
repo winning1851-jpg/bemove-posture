@@ -7,6 +7,7 @@
 <meta name="claude:search" content="헬스장용 체형분석 앱. 회원의 정면, 옆모습, 뒷모습 사진을 올리면 AI가 관절 위치를 찾아 어깨·골반 높이, 거북목, 무릎과 발뒤꿈치 정렬을 계산하고 A~D 등급 결과지를 만든다. 부위별 상태, 근육 상태 예상, 맞춤 운동 처방과 재검사 비교를 어두운 화면에 주황색 포인트로 보여준다. 자세 분석기, 체형 검사지, 포스처 체크.">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -29,7 +30,7 @@ button:disabled{opacity:.45;cursor:default}
 input,select,textarea{background:#1c1c1c;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:16px;width:100%}
 label{display:grid;gap:5px;font-size:13px;color:var(--mute)}
 header{padding-top:max(14px,env(safe-area-inset-top))!important;display:flex;align-items:center;gap:12px;padding:14px clamp(14px,3vw,28px);border-bottom:1px solid #333;position:sticky;top:0;background:var(--bg);z-index:20}
-header .logo{width:38px;height:38px;flex:none}
+header .logo{width:40px;height:auto;flex:none;display:block}
 header h1{margin:0;font-size:16px;line-height:1.2}
 header small{display:block;color:var(--mute);font-size:11.5px;letter-spacing:.04em}
 header .sp{flex:1}
@@ -37,7 +38,7 @@ header .sp{flex:1}
 .hm{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:stretch}
 .hm-hero{position:relative;overflow:hidden;border-radius:16px;padding:clamp(22px,3vw,36px);background:linear-gradient(160deg,#2f2f2f,#232323);border:1px solid #3a3a3a;display:flex;flex-direction:column;gap:14px}
 .hm-hero::after{content:"";position:absolute;right:-60px;top:-30px;width:260px;height:300px;border:26px solid #f26a2e14;border-radius:36px;transform:rotate(28deg);pointer-events:none}
-.hm-logo svg{width:96px;height:auto;display:block}
+.hm-logo img{width:110px;height:auto;display:block}
 .hm-hero h1{margin:0;font-size:clamp(28px,3.4vw,40px);line-height:1.15;letter-spacing:-.02em}
 .hm-hero p{margin:0;color:#c9c9c9;max-width:34em}
 .hm-tags{display:flex;flex-wrap:wrap;gap:6px}
@@ -67,9 +68,9 @@ body.out main{max-width:none;padding:0}
 .lg-points{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:2px 0 0}
 .lg-points span{font-size:12.5px;color:#f2c3a6;border:1px solid #ff7a2e55;border-radius:999px;padding:4px 12px;background:#ff6a1f12}
 .lg-card{position:relative;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:clamp(28px,5vw,56px) clamp(24px,4vw,48px);background:linear-gradient(180deg,#161616ee,#0f0f0fee);border-left:1px solid #ff7a2e33;box-shadow:-30px 0 60px #0008}
-.lg-brand{display:flex;align-items:center;gap:14px;margin-bottom:26px}
-.lg-brand svg{width:56px;height:56px;flex:none;filter:drop-shadow(0 6px 18px #f26a2e55)}
-.lg-brand b{display:block;font-size:22px;letter-spacing:.04em}
+.lg-brand{display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:26px}
+.lg-brand img{width:112px;height:auto;filter:drop-shadow(0 6px 22px #ec682a40)}
+.lg-push img{width:clamp(200px,24vw,340px);height:auto;display:block;filter:drop-shadow(0 4px 20px #000)}
 .lg-brand span{display:block;color:#f2a27a;font-size:12.5px;letter-spacing:.12em;font-weight:700}
 .lg-card h1{margin:0;font-size:30px;line-height:1.1}
 .lg-sub{color:var(--mute);margin:6px 0 18px;font-size:14px}
@@ -165,7 +166,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
 </head>
 <body>
 <header>
-  <svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 4 90 27v46L50 96 10 73V27Z" fill="none" stroke="#f26a2e" stroke-width="7" stroke-linejoin="round"/><g fill="#f26a2e" font-family="Pretendard,sans-serif" font-weight="900" text-anchor="middle" font-size="27"><text x="50" y="45">B</text><text x="33" y="76">M</text><text x="67" y="76">G</text></g></svg>
+  <img class="logo" src="img/logo-mark.png" alt="비무브짐">
   <div><h1>비무브짐 천곡점 체형분석기</h1><small>BE:MOVE GYM POSTURE CHECK</small></div>
   <div class="sp"></div>
   <span id="who"></span>
@@ -174,7 +175,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   <button class="sm" id="acctBtn" hidden>내 계정</button>
 </header>
 <main id="app"><p class="mute">불러오는 중…</p></main>
-<script type="module" src="app.js?v=7"></script>
+<script type="module" src="app.js?v=8"></script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body>
 </html>
