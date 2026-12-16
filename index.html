@@ -184,7 +184,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   <div class="sp"></div>
   <span id="who"></span>
   <button class="ghost sm" id="homeBtn" hidden>처음으로</button>
-  <button class="sm" id="trBtn" hidden>트레이너 관리</button>
+  <button class="sm" id="trBtn" hidden>권한</button>
   <button class="sm" id="acctBtn" hidden>내 계정</button>
 </header>
 <main id="app"><p class="mute">불러오는 중…</p></main>
@@ -200,7 +200,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   setTimeout(function(){if(!window.__booted)__bootErr('시간 초과 (15초 동안 화면을 못 띄움)')},15000);
 })();
 </script>
-<script type="module" src="app.js?v=11"></script>
+<script type="module" src="app.js?v=12"></script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body>
 </html>

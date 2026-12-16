@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=11';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=12';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=11';
-import { HERO_SVG } from './hero.js?v=11';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=11';
+import { firebaseConfig } from './firebase-config.js?v=12';
+import { HERO_SVG } from './hero.js?v=12';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=12';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -344,7 +344,7 @@ function accountMenu() {
   };
 }
 
-/* ---------------- 화면: 트레이너 관리 (관리자) ---------------- */
+/* ---------------- 화면: 권한 (관리자) ---------------- */
 async function viewTrainers() {
   await loadTrainers();
   const ms = await listMembers();
@@ -365,15 +365,37 @@ async function viewTrainers() {
       <p class="mute" style="font-size:13px;margin:12px 0 0">등록하면 트레이너가 앱의 <b>직원</b> 탭에서 "처음 로그인하시나요?"를 눌러 이름·연락처를 넣고 <b>본인 PIN 번호를 직접</b> 정해요. 그 뒤로는 본인 담당 회원만 보여요.</p>
     </section>
     <section class="panel">
-      <h2>계정 목록 <span class="mute" style="font-size:14px">${list.length + invites.length}명</span></h2>
+      <h2>직원 목록 <span class="mute" style="font-size:14px">${list.length + invites.length}명</span></h2>
       <div style="overflow-x:auto"><table><thead><tr><th>이름</th><th>연락처</th><th>담당 회원</th><th>상태</th><th></th></tr></thead><tbody>
       ${invites.map(v => `<tr><td><b>${esc(v.name)}</b></td><td style="font-size:13px;white-space:nowrap">${esc(fmtPhone(v.phone))}</td><td>-</td><td><span class="tag t-warn">PIN 설정 대기</span></td><td><div class="row" style="justify-content:flex-end"><button class="sm ghost" data-iv="${esc(v.phone)}">등록 취소</button></div></td></tr>`).join('')}
       ${list.map(t => `<tr><td><b>${esc(t.name)}</b>${t.role === 'admin' ? ' <span class="tag t-warn">관리자</span>' : ''}</td><td style="font-size:13px;white-space:nowrap">${esc(fmtPhone(t.phone) || '-')}</td><td>${cnt(t.uid)}명</td><td>${t.active === false ? '<span class="tag t-bad">중지</span>' : '<span class="tag t-ok">사용 중</span>'}</td>
         <td>${t.role === 'admin' ? '' : `<div class="row" style="gap:6px;justify-content:flex-end"><button class="sm ghost" data-rn="${esc(t.uid)}">이름</button><button class="sm ghost" data-rp="${esc(t.uid)}">PIN 재발급</button><button class="sm" data-ac="${esc(t.uid)}">${t.active === false ? '다시 사용' : '사용 중지'}</button></div>`}</td></tr>`).join('')}
       </tbody></table></div>
-      <p class="mute" style="font-size:12.5px;margin:10px 0 0">퇴사한 트레이너는 "사용 중지"하면 로그인할 수 없어요. 담당 회원은 회원 화면에서 다른 트레이너에게 넘겨 주세요.</p>
+      <p class="mute" style="font-size:12.5px;margin:10px 0 0">퇴사한 트레이너는 "사용 중지"하면 로그인할 수 없어요. 담당 회원은 아래 회원 목록에서 다른 선생님에게 넘겨 주세요.</p>
     </section>
-  </div>`;
+  </div>
+  <section class="panel" style="margin-top:16px">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">회원 목록 <span class="mute" style="font-size:14px">${ms.length}명</span></h2><input id="mq" placeholder="이름 · 연락처 검색" style="width:min(260px,100%)"></div>
+    <div style="overflow-x:auto"><table id="mtab"><thead><tr><th>이름</th><th>연락처</th><th>담당 선생님</th><th>검사</th><th>회원 앱</th><th></th></tr></thead><tbody id="mbody"></tbody></table></div>
+  </section>`;
+  const activeStaff = list.filter(t => t.active !== false);
+  const drawMembers = () => {
+    const q = $('#mq').value.trim(), qd = digits(q);
+    const rows = ms.filter(m => !q || m.name.includes(q) || (qd && String(m.phone || '').includes(qd))).sort((x, y) => x.name.localeCompare(y.name));
+    $('#mbody').innerHTML = rows.map(m => `<tr><td><b>${esc(m.name)}</b></td><td style="font-size:13px;white-space:nowrap">${esc(m.phone ? (String(m.phone).length >= 10 ? fmtPhone(m.phone) : '뒷자리 ' + m.phone) : '-')}</td>
+      <td><select data-mt="${esc(m.id)}" style="width:auto;min-width:120px" aria-label="담당 선생님">${activeStaff.some(t => t.uid === m.trainerId) ? '' : `<option value="" selected>${esc(m.trainerName || '미지정')}</option>`}${activeStaff.map(t => `<option value="${esc(t.uid)}" ${t.uid === m.trainerId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></td>
+      <td>${m.testCount || 0}회</td><td>${m.appUid ? '<span class="tag t-ok">켜짐</span>' : '<span class="mute" style="font-size:13px">-</span>'}</td>
+      <td style="text-align:right"><button class="sm ghost" data-mv="${esc(m.id)}">보기</button></td></tr>`).join('') || '<tr><td colspan="6" class="mute">회원이 없어요.</td></tr>';
+  };
+  drawMembers();
+  $('#mq').oninput = drawMembers;
+  $('#mtab').onclick = e => { const v = e.target.closest('[data-mv]'); if (v) go({ name: 'member', id: v.dataset.mv }); };
+  $('#mtab').onchange = async e => {
+    const s = e.target.closest('[data-mt]'); if (!s || !s.value) return;
+    const t = trainers.find(x => x.uid === s.value), m = ms.find(x => x.id === s.dataset.mt);
+    try { await F.updateDoc(D('members', m.id), { trainerId: t.uid, trainerName: t.name, updated: Date.now() }); m.trainerId = t.uid; m.trainerName = t.name; toast(`${m.name} 님 담당을 ${t.name} 선생님으로 바꿨어요.`); }
+    catch (err) { console.error(err); toast('바꾸지 못했어요. 인터넷 연결을 확인해 주세요.'); drawMembers(); }
+  };
   $('#tf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
   $('#tf').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); $('#te').textContent = '';
@@ -386,7 +408,7 @@ async function viewTrainers() {
       toast(`${name} 트레이너를 등록했어요. 본인이 PIN을 정하면 바로 쓸 수 있어요.`); viewTrainers();
     } catch (err) { console.error(err); $('#te').textContent = authMsg(err); b.disabled = false; }
   };
-  app.querySelector('table').onclick = async e => {
+  app.querySelector('.trgrid table').onclick = async e => {
     const ac = e.target.closest('[data-ac]'), rp = e.target.closest('[data-rp]'), rn = e.target.closest('[data-rn]'), iv = e.target.closest('[data-iv]');
     if (iv && await ask('이 트레이너 등록을 취소할까요?')) { await F.deleteDoc(D('invites', iv.dataset.iv)); viewTrainers(); }
     if (ac) { const t = trainers.find(x => x.uid === ac.dataset.ac); const on = t.active === false; if (on || await ask(`${t.name} 트레이너의 사용을 중지할까요?`)) { await F.updateDoc(D('users', t.uid), { active: on }); viewTrainers(); } }
