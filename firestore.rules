@@ -7,6 +7,9 @@ service cloud.firestore {
     function userDoc() { return /databases/$(database)/documents/users/$(request.auth.uid); }
     function isActive() { return signedIn() && exists(userDoc()) && get(userDoc()).data.active == true; }
     function isMemberOf(mid) { return signedIn() && get(/databases/$(database)/documents/members/$(mid)).data.get('appUid', '') == request.auth.uid; }
+    // 회원 앱 계정: m연락처(r순번)@member.bemove-posture.app
+    function isMemberEmail() { return signedIn() && request.auth.token.email.matches('m[0-9]+(r[0-9]+)?@member[.]bemove-posture[.]app'); }
+    function mPhone() { return request.auth.token.email.split('@')[0].split('r')[0].replace('m', ''); }
     function inviteDoc(ph) { return /databases/$(database)/documents/invites/$(ph); }
     function ownsMember(mid) { return get(/databases/$(database)/documents/members/$(mid)).data.trainerId == request.auth.uid; }
 
@@ -29,7 +32,7 @@ service cloud.firestore {
     match /mlogins/{phone} {
       allow get: if true;
       allow list: if false;
-      allow write: if isAdmin() || isActive();
+      allow write: if isAdmin() || isActive() || (isMemberEmail() && phone == mPhone());
     }
 
     // 관리자가 이름·연락처만 등록한 트레이너 (본인이 처음 로그인할 때 PIN을 정함)
@@ -56,9 +59,13 @@ service cloud.firestore {
     // 회원: 관리자는 전체, 트레이너는 본인 담당 회원만, 회원 본인은 자기 기록 읽기만
     match /members/{mid} {
       allow read: if isAdmin() || (isActive() && resource.data.trainerId == request.auth.uid)
-        || (signedIn() && resource.data.get('appUid', '') == request.auth.uid);
+        || (signedIn() && resource.data.get('appUid', '') == request.auth.uid)
+        || (isMemberEmail() && resource.data.get('phone', '') == mPhone());
       allow create: if isAdmin() || (isActive() && request.resource.data.trainerId == request.auth.uid);
-      allow update: if isAdmin() || (isActive() && resource.data.trainerId == request.auth.uid && request.resource.data.trainerId == request.auth.uid);
+      allow update: if isAdmin() || (isActive() && resource.data.trainerId == request.auth.uid && request.resource.data.trainerId == request.auth.uid)
+        || (isMemberEmail() && resource.data.get('phone', '') == mPhone() && resource.data.get('appUid', '') == ''
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['appUid', 'appSet'])
+            && request.resource.data.appUid == request.auth.uid);
       allow delete: if isAdmin() || (isActive() && resource.data.trainerId == request.auth.uid);
 
       match /tests/{tid} {

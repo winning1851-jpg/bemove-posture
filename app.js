@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=13';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=14';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=13';
-import { HERO_SVG } from './hero.js?v=13';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=13';
+import { firebaseConfig } from './firebase-config.js?v=14';
+import { HERO_SVG } from './hero.js?v=14';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=14';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -159,8 +159,9 @@ async function viewLogin(msg = '') {
       <p id="le" class="lg-err">${esc(msg)}</p>
       <button class="pri lg-btn">${hasAdmin ? '로그인' : '관리자 계정 만들기'}</button>
     </form>
-    ${!hasAdmin ? '' : mem ? '<p class="lg-help">PIN 번호는 담당 트레이너에게 받을 수 있어요.</p>' : '<p class="lg-help"><button class="lg-link" id="first" type="button" style="font-size:14px">처음 로그인하시나요? PIN 만들기</button><br>PIN 번호를 잊었다면 관리자에게 문의하세요.<br><button class="lg-link" id="legacy" type="button">이메일 계정으로 로그인</button></p>'}`);
+    ${!hasAdmin ? '' : mem ? '<p class="lg-help"><button class="lg-link" id="mfirst" type="button" style="font-size:14px">처음이신가요? 내 PIN 만들기</button><br>센터에 등록한 이름과 연락처로 직접 PIN 번호를 정할 수 있어요.</p>' : '<p class="lg-help"><button class="lg-link" id="first" type="button" style="font-size:14px">처음 로그인하시나요? PIN 만들기</button><br>PIN 번호를 잊었다면 관리자에게 문의하세요.<br><button class="lg-link" id="legacy" type="button">이메일 계정으로 로그인</button></p>'}`);
   $('#first') && ($('#first').onclick = () => firstPinView());
+  $('#mfirst') && ($('#mfirst').onclick = () => memberFirstPinView());
   app.querySelectorAll('.lg-tabs button').forEach(b => b.onclick = () => { loginMode = b.dataset.mode; localStorage.setItem('bm-login-mode', loginMode); viewLogin(); });
   $('#lf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
   $('#lf').onsubmit = async e => {
@@ -171,7 +172,11 @@ async function viewLogin(msg = '') {
     if (!hasAdmin && pin !== f.get('pin2')) { $('#le').textContent = 'PIN 번호 확인이 달라요.'; return; }
     b.disabled = true;
     try {
-      if (mem) { pendingName = name; await F.signInWithEmailAndPassword(auth, memberEmail(await loginKey(ph, 'mlogins')), pinPw(pin)); }
+      if (mem) {
+        const ml = await F.getDoc(D('mlogins', ph)).catch(() => null);
+        if (!ml?.exists()) return memberFirstPinView({ name, ph, note: '아직 PIN 번호를 만들지 않으셨어요. 앞으로 쓸 PIN 번호를 정해 주세요.' });
+        pendingName = name; await F.signInWithEmailAndPassword(auth, memberEmail(await loginKey(ph, 'mlogins')), pinPw(pin));
+      }
       else if (hasAdmin) {
         pendingName = name;
         try { await F.signInWithEmailAndPassword(auth, phoneEmail(await loginKey(ph)), pinPw(pin)); }
@@ -225,6 +230,44 @@ function firstPinView(pre = {}) {
       if (auth.currentUser) await F.signOut(auth).catch(() => { });
       $('#le').textContent = err.code === 'auth/email-already-in-use' ? '이미 PIN을 만든 연락처예요. 로그인 화면에서 들어오세요. PIN을 잊었다면 관리자에게 재발급을 요청하세요.' : authMsg(err);
       b.disabled = false;
+    }
+  };
+}
+// 회원이 직접 PIN 만들기: 센터에 등록된 이름·연락처와 맞으면 바로 연결
+function memberFirstPinView(pre = {}) {
+  loginShell(`<h1>내 PIN 만들기</h1><p class="lg-sub">${esc(pre.note || '센터에 등록한 이름과 연락처를 넣고, 앞으로 쓸 PIN 번호를 정해 주세요.')}</p>
+    <form id="lf" autocomplete="on">
+      <label>이름<input name="name" required maxlength="20" autocomplete="name" placeholder="홍길동" value="${esc(pre.name || '')}"></label>
+      <label>연락처<input name="phone" required inputmode="tel" autocomplete="tel" placeholder="010-1234-5678" value="${esc(fmtPhone(pre.ph || ''))}"></label>
+      <label>새 PIN 번호 (숫자 4~6자리)<input name="pin" type="password" required inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="••••"></label>
+      <label>새 PIN 번호 확인<input name="pin2" type="password" required inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="••••"></label>
+      <p id="le" class="lg-err"></p><button class="pri lg-btn">PIN 만들고 내 결과 보기</button></form>
+    <p class="lg-help"><button class="lg-link" id="back" type="button">로그인으로 돌아가기</button></p>`);
+  $('#back').onclick = () => viewLogin();
+  $('#lf').phone.oninput = e => { const d = digits(e.target.value).slice(0, 11); e.target.value = fmtPhone(d) || d; };
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('button'); $('#le').textContent = '';
+    const name = f.get('name').trim(), ph = digits(f.get('phone')), pin = f.get('pin');
+    if (!validPhone(ph)) { $('#le').textContent = '연락처를 010으로 시작하는 번호로 입력해 주세요.'; return; }
+    if (!validPin(pin)) { $('#le').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    if (pin !== f.get('pin2')) { $('#le').textContent = 'PIN 번호 확인이 달라요.'; return; }
+    b.disabled = true; booting = true;
+    let cr = null;
+    const fail = async msg => { if (cr) await cr.user.delete().catch(() => F.signOut(auth).catch(() => { })); booting = false; $('#le').textContent = msg; b.disabled = false; };
+    try {
+      const ml = await F.getDoc(D('mlogins', ph)).catch(() => null);
+      const n = ml?.exists() ? (ml.data().rev || 0) + 1 : 0;
+      cr = await F.createUserWithEmailAndPassword(auth, memberEmail(n ? `${ph}r${n}` : ph), pinPw(pin));
+      const found = (await F.getDocs(F.query(F.collection(db, 'members'), F.where('phone', '==', ph)))).docs.map(d => ({ ...d.data(), id: d.id })).filter(m => normName(m.name) === normName(name));
+      if (!found.length) return fail('센터에 등록된 정보와 맞지 않아요. 이름과 연락처를 확인하거나 담당 트레이너에게 연락처 등록을 요청해 주세요.');
+      const m = found.sort((x, y) => (y.updated || 0) - (x.updated || 0))[0];
+      if (m.appUid) return fail('이미 PIN 번호를 만드셨어요. 로그인 화면에서 들어오세요. PIN을 잊으셨다면 담당 트레이너에게 말씀해 주세요.');
+      await F.updateDoc(D('members', m.id), { appUid: cr.user.uid, appSet: Date.now() });
+      await F.setDoc(D('mlogins', ph), { rev: n });
+      booting = false; pendingName = null; await onMemberUser(cr.user); toast('PIN 번호를 만들었어요. 다음부터는 이 PIN으로 로그인하세요.');
+    } catch (err) {
+      console.error(err);
+      fail(err.code === 'auth/email-already-in-use' ? '이미 PIN 번호를 만드셨어요. 로그인 화면에서 들어오세요.' : authMsg(err));
     }
   };
 }
