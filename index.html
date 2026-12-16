@@ -183,6 +183,20 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
 .lg-install .li{padding:8px 0;border-top:1px solid #2e2e2e}
 .lg-install .li b{font-size:13.5px}.lg-install .li p{margin:3px 0 0;color:#c9c9c9;font-size:13px;line-height:1.55}
 .lg-install .li.on b{color:#ff9a5c}
+.io{position:fixed;inset:0;z-index:80;background:#000c;backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:20px}
+.io-card{width:min(420px,100%);background:#232323;border:1px solid #f26a2e66;border-radius:20px;padding:24px 22px;text-align:center;box-shadow:0 20px 60px #000}
+.io-card img.lg-img{width:88px;margin:0 auto 10px;display:block}
+.io-card h2{margin:4px 0 6px;font-size:22px}.io-card p{color:#cfcfcf;margin:6px 0;font-size:14.5px;line-height:1.6}
+.io-steps{text-align:left;margin:14px 0 4px;display:grid;gap:8px}
+.io-steps div{display:flex;gap:10px;align-items:flex-start;background:#1a1a1a;border-radius:12px;padding:10px 12px;font-size:14.5px;line-height:1.5}
+.io-steps i{flex:none;width:24px;height:24px;border-radius:50%;background:var(--or);color:#fff;font-style:normal;font-weight:800;display:grid;place-items:center;font-size:13px}
+.io-btn{width:100%;margin-top:14px;padding:15px;font-size:17px;border-radius:14px}
+.io-skip{background:none;border:0;color:var(--mute);margin-top:10px;font-size:13px;text-decoration:underline}
+.io-arrow{position:fixed;z-index:81;font-size:44px;color:var(--or);filter:drop-shadow(0 0 10px #f26a2e);animation:iob 1s ease-in-out infinite;pointer-events:none}
+.io-arrow.down{bottom:10px;left:50%;margin-left:-18px}.io-arrow.up{top:6px;right:18px}
+.io-arrow.downr{bottom:10px;right:22px}
+@keyframes iob{0%,100%{transform:translateY(0)}50%{transform:translateY(10px)}}
+.io-arrow.up{animation-name:iobu}@keyframes iobu{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
 </style>
 </head>
 <body>
@@ -201,6 +215,11 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   var ua=navigator.userAgent||'';
   // 카카오톡 안에서 열면 사파리/기본 브라우저로 넘김
   if(/KAKAOTALK/i.test(ua)&&!/[?&]inapp/.test(location.search)){location.href='kakaotalk://web/openExternal?url='+encodeURIComponent(location.href);}
+  // 안드로이드 다른 앱(인스타·네이버·라인 등) 안에서 열면 크롬으로 넘김
+  else if(/Android/i.test(ua)&&/Instagram|FBAN|FBAV|NAVER|Line\/|DaumApps|everytimeApp|BAND|wv\)/i.test(ua)&&!/[?&]inapp/.test(location.search)){location.href='intent://'+location.host+location.pathname+location.search+'#Intent;scheme=https;package=com.android.chrome;end';}
+  // 설치 버튼용 이벤트를 앱보다 먼저 잡아 둠
+  window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__bip=e;document.dispatchEvent(new Event('bip'));});
+  window.addEventListener('appinstalled',function(){window.__installed=true;document.dispatchEvent(new Event('bipdone'));});
   window.__bootErr=function(m){var a=document.getElementById('app');if(!a||window.__booted)return;
     a.innerHTML='<div style="max-width:520px;margin:40px auto;padding:22px;border:1px solid #444;border-radius:16px;background:#2c2c2c;line-height:1.6"><b style="font-size:18px">앱을 여는 중 문제가 생겼어요</b><p style="color:#bbb;margin:8px 0">카카오톡·인스타그램 안에서 열었다면 오른쪽 아래(또는 위) 메뉴에서 <b>Safari로 열기</b>를 눌러 주세요. 계속 안 되면 이 화면을 캡처해서 보내 주세요.</p><p style="color:#f2a27a;font-size:12px;word-break:break-all">'+String(m).replace(/</g,'&lt;')+'</p><p style="color:#777;font-size:11px;word-break:break-all">'+ua.replace(/</g,'&lt;')+'</p><button onclick="location.reload()" style="margin-top:6px;padding:10px 18px;border-radius:10px;border:0;background:#f26a2e;color:#fff;font-weight:700">다시 시도</button></div>';};
   window.addEventListener('error',function(e){__bootErr((e.message||'error')+' @'+(e.filename||'').split('/').pop()+':'+(e.lineno||''))});
@@ -208,7 +227,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   setTimeout(function(){if(!window.__booted)__bootErr('시간 초과 (15초 동안 화면을 못 띄움)')},15000);
 })();
 </script>
-<script type="module" src="app.js?v=14"></script>
+<script type="module" src="app.js?v=15"></script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body>
 </html>

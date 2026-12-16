@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=14';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=15';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=14';
-import { HERO_SVG } from './hero.js?v=14';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=14';
+import { firebaseConfig } from './firebase-config.js?v=15';
+import { HERO_SVG } from './hero.js?v=15';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=15';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -99,7 +99,10 @@ const fmtDT = ms => { if (!ms) return ''; const d = new Date(ms); return `${d.ge
 const fmtD = s => String(s || '').replace(/-/g, '.');
 // ?mode=member 로 열면 회원 로그인 탭부터 보여요 (천곡점 앱 개인 PT 페이지의 "체형분석 보기" 버튼)
 const URL_MODE = new URLSearchParams(location.search).get('mode');
-let loginMode = (URL_MODE === 'member' || URL_MODE === 'staff') ? URL_MODE : (localStorage.getItem('bm-login-mode') || 'staff');
+// 처음 기본 탭: 휴대폰은 회원, 아이패드·컴퓨터는 직원
+const isPhone = () => Math.min(screen.width, screen.height) < 600 && matchMedia('(pointer:coarse)').matches;
+let loginMode = (URL_MODE === 'member' || URL_MODE === 'staff') ? URL_MODE : (localStorage.getItem('bm-login-mode') || (isPhone() ? 'member' : 'staff'));
+if (URL_MODE === 'member' || URL_MODE === 'staff') localStorage.setItem('bm-login-mode', URL_MODE);
 const normName = s => String(s || '').replace(/\s/g, '');
 const validPhone = d => /^01\d{8,9}$/.test(digits(d));
 const validPin = p => /^\d{4,6}$/.test(p);
@@ -871,6 +874,47 @@ function editTest(m, t) {
   d.querySelector('#cx').onclick = () => d.remove();
   d.querySelector('#ok').onclick = async () => { for (const v of vs) t.views[v].pts = copy[v]; await updateTest(m, t); await refreshSummary(m); d.remove(); render(); };
 }
+
+/* ---------------- QR로 열었을 때 설치 안내 (?install) ---------------- */
+function installOverlay() {
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return;
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const ipad = ios && !/iPhone|iPod/.test(ua), android = /Android/.test(ua);
+  const iosChrome = ios && /CriOS/.test(ua), iosInApp = ios && /Instagram|FBAN|FBAV|NAVER|Line\/|DaumApps|KAKAOTALK|BAND/.test(ua), iosSafari = ios && !iosChrome && !iosInApp && /Safari/.test(ua);
+  const share = '<svg viewBox="0 0 24 24" width="18" height="18" style="vertical-align:-3px" aria-label="공유"><path d="M12 3v12M8 7l4-4 4 4M6 11v9h12v-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const box = document.createElement('div'); box.className = 'io';
+  const arrow = cls => { const x = document.createElement('div'); x.className = 'io-arrow ' + cls; x.textContent = cls === 'up' ? '⬆' : '⬇'; document.body.append(x); return x; };
+  let arr = null;
+  const close = () => { box.remove(); arr?.remove(); };
+  const steps = l => `<div class="io-steps">${l.map((s, i) => `<div><i>${i + 1}</i><span>${s}</span></div>`).join('')}</div>`;
+  const head = `${LOGO_FULL}<h2>비무브짐 체형분석 앱 설치</h2>`;
+  const skip = '<button class="io-skip" id="ioskip">지금은 그냥 웹으로 볼게요</button>';
+  const render = () => {
+    if (window.__installed) { box.innerHTML = `<div class="io-card">${head}<p><b>설치됐어요!</b><br>홈 화면의 <b>체형분석</b> 아이콘으로 열어 주세요.</p><button class="pri io-btn" id="ioskip">확인</button></div>`; arr?.remove(); }
+    else if (window.__bip) {
+      box.innerHTML = `<div class="io-card">${head}<p>아래 버튼을 누르고 <b>설치</b>를 한 번 더 누르면 홈 화면에 앱이 생겨요.</p><button class="pri io-btn" id="iogo">📲 앱 설치하기</button>${skip}</div>`;
+      box.querySelector('#iogo').onclick = async () => { const e = window.__bip; window.__bip = null; e.prompt(); const r = await e.userChoice.catch(() => ({})); if (r.outcome === 'accepted') { window.__installed = true; } render(); };
+    } else if (iosSafari) {
+      arr = arr || arrow(ipad ? 'up' : 'down');
+      box.innerHTML = `<div class="io-card">${head}${steps([`${ipad ? '오른쪽 위' : '화면 아래'} <b>공유 버튼</b> ${share} 누르기${ipad ? '' : '<br><span class="mute" style="font-size:13px">안 보이면 아래 ⋯ 버튼을 먼저 누르세요</span>'}`, '목록을 올려서 <b>홈 화면에 추가</b> 누르기', '오른쪽 위 <b>추가</b> 누르면 끝!'])}${skip}</div>`;
+    } else if (iosChrome) {
+      arr = arr || arrow('up');
+      box.innerHTML = `<div class="io-card">${head}${steps([`주소창 오른쪽 <b>공유 버튼</b> ${share} 누르기`, '<b>홈 화면에 추가</b> 누르기', '<b>추가</b> 누르면 끝!'])}<p class="mute" style="font-size:13px">안 되면 Safari에서 이 주소를 열어 주세요.</p>${skip}</div>`;
+    } else if (iosInApp) {
+      arr = arr || arrow(/KAKAOTALK/.test(ua) ? 'downr' : 'up');
+      box.innerHTML = `<div class="io-card">${head}${steps([`${/KAKAOTALK/.test(ua) ? '오른쪽 아래' : '오른쪽 위'} <b>⋯</b> 메뉴 누르기`, '<b>Safari로 열기</b> (또는 다른 브라우저로 열기) 누르기', 'Safari에서 다시 뜨는 안내를 따라 하면 끝!'])}${skip}</div>`;
+    } else if (android) {
+      arr = arr || arrow('up');
+      box.innerHTML = `<div class="io-card">${head}${steps(['오른쪽 위 <b>⋮</b> 메뉴 누르기', '<b>앱 설치</b> 또는 <b>홈 화면에 추가</b> 누르기', '<b>설치</b> 누르면 끝!'])}<p class="mute" style="font-size:13px">삼성 인터넷이라면 아래 ≡ 메뉴 → 현재 페이지 추가 → 홈 화면.</p>${skip}</div>`;
+    } else {
+      box.innerHTML = `<div class="io-card">${head}<p>주소창 오른쪽의 <b>설치 아이콘</b>(또는 메뉴 → 앱 설치)을 누르면 따로 창이 뜨는 앱이 돼요.<br>휴대폰이라면 QR을 휴대폰 카메라로 찍어 주세요.</p>${skip}</div>`;
+    }
+    const sk = box.querySelector('#ioskip'); if (sk) sk.onclick = close;
+  };
+  document.body.append(box); render();
+  document.addEventListener('bip', render); document.addEventListener('bipdone', render);
+}
+if (new URLSearchParams(location.search).has('install')) installOverlay();
 
 /* ---------------- 시작 ---------------- */
 $('#homeBtn').onclick = () => go({ name: 'home' });
