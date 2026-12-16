@@ -1,8 +1,8 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=6';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=7';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=6';
-import { HERO_SVG } from './hero.js?v=6';
+import { firebaseConfig } from './firebase-config.js?v=7';
+import { HERO_SVG } from './hero.js?v=7';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -332,50 +332,81 @@ async function viewTrainers() {
 
 /* ---------------- 화면: 처음 (회원 목록) ---------------- */
 let filterTrainer = 'all';
+const HEX_LOGO = `<svg viewBox="-14 0 128 118" aria-hidden="true"><g fill="none" stroke="#f26a2e" stroke-width="5" stroke-linejoin="round"><path d="M50 4 88 26v44L50 92 12 70V26Z"/></g>
+  <g fill="#f26a2e" font-family="Pretendard,sans-serif" font-weight="900" text-anchor="middle"><text x="50" y="40" font-size="24">B</text><text x="34" y="70" font-size="24">M</text><text x="66" y="70" font-size="24">G</text></g>
+  <text x="50" y="108" text-anchor="middle" fill="#f26a2e" font-family="Pretendard,sans-serif" font-weight="900" font-size="15" letter-spacing=".5">BE:MOVE GYM</text></svg>`;
 async function viewHome() {
-  app.innerHTML = '<p class="mute">회원 목록 불러오는 중…</p>';
+  app.innerHTML = '<p class="mute">불러오는 중…</p>';
   let ms = [];
   try { ms = await listMembers(); } catch (e) { console.error(e); app.innerHTML = '<p style="color:var(--bad)">회원 목록을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.</p>'; return; }
   ms.sort((a, b) => (b.updated || 0) - (a.updated || 0));
   app.innerHTML = `
-  <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start">
-    <section class="panel">
-      <h2>새 회원 검사</h2>
-      <form id="newm" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
-        <label style="grid-column:1/-1">이름<input name="name" required maxlength="20" placeholder="회원 이름"></label>
-        <label>성별<select name="gender"><option value="F">여</option><option value="M">남</option></select></label>
-        <label>나이<input name="age" type="number" min="5" max="100" required inputmode="numeric"></label>
-        <label>키(cm)<input name="height" type="number" min="100" max="220" required inputmode="numeric"></label>
-        <label>연락처 뒷자리(선택)<input name="phone" maxlength="4" inputmode="numeric"></label>
-        ${isAdmin() ? `<label style="grid-column:1/-1">담당 트레이너<select name="trainer">${trainerOptions(me.uid)}</select></label>` : ''}
-        <button class="pri" style="grid-column:1/-1">등록하고 사진 찍기</button>
-      </form>
-      <p class="mute" style="font-size:13px;margin:12px 0 0">정면·옆모습·뒷모습 사진 3장을 올리면 AI가 관절 위치를 찾고 자세 점수를 계산합니다. 점 위치는 손으로 고칠 수 있어요.</p>
+  <div class="hm">
+    <section class="hm-hero">
+      <div class="hm-logo">${HEX_LOGO}</div>
+      <h1>비무브짐 천곡점<br>체형분석기</h1>
+      <p>정면·옆모습·뒷모습 사진 3장으로 자세 등급, 위험 항목, 짧아지고 약해지기 쉬운 근육, 맞춤 운동까지 결과지로 정리합니다.</p>
+      <div class="hm-tags">${['거북목', '어깨·골반 높이', '라운드숄더', 'X·O다리', '무릎 과신전', '발뒤꿈치 정렬'].map(t => `<span>${t}</span>`).join('')}</div>
+      <button class="pri hm-start" id="start">체형분석 시작</button>
     </section>
-    <section class="panel">
-      <div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">${isAdmin() ? '전체 회원' : '내 회원'} <span class="mute" style="font-size:14px" id="mc"></span></h2>
-      ${isAdmin() ? `<select id="tfil" style="width:auto"><option value="all">모든 트레이너</option>${trainers.map(t => `<option value="${esc(t.uid)}">${esc(t.name)}</option>`).join('')}</select>` : ''}</div>
-      <input id="q" placeholder="이름으로 찾기" style="margin-bottom:8px">
-      <div class="memlist" id="ml"></div>
+    <section class="panel hm-list">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">${isAdmin() ? '회원 결과지' : '내 회원 결과지'}</h2><span class="mute" style="font-size:13px" id="mc"></span></div>
+      <div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:nowrap"><input id="q" placeholder="회원 이름 검색" style="flex:1">
+      ${isAdmin() ? `<select id="tfil" style="width:auto;max-width:42%"><option value="all">모든 트레이너</option>${trainers.filter(t => !t.movedTo).map(t => `<option value="${esc(t.uid)}">${esc(t.name)}</option>`).join('')}</select>` : ''}</div>
+      <div class="hm-ml" id="ml"></div>
+      <p class="mute" style="font-size:12.5px;margin:12px 0 0">결과지는 센터 서버에 저장돼요. 같은 계정으로 로그인하면 아이패드·휴대폰·PC 어디서나 같은 기록이 보여요.</p>
     </section>
-  </div>`;
+  </div>
+  <section class="panel hm-install">
+    <h2>앱으로 설치하기</h2>
+    <div class="hm-ins">
+      <div><b>아이패드 · 아이폰</b><p>Safari로 열고 위쪽 공유 버튼 → <b>홈 화면에 추가</b>. 홈 화면 아이콘으로 바로 열립니다.</p></div>
+      <div><b>안드로이드</b><p>Chrome으로 열고 오른쪽 위 ⋮ 메뉴 → <b>홈 화면에 추가</b>.</p></div>
+      <div><b>컴퓨터 (윈도우 · 맥)</b><p>Chrome·Edge 주소창 오른쪽의 설치 아이콘(또는 메뉴 → 앱 설치)을 누르면 따로 창이 뜨는 앱이 됩니다.</p></div>
+    </div>
+  </section>`;
+  const gcol = { A: 'var(--ok)', B: '#9bd35a', C: 'var(--warn)', D: 'var(--bad)' };
   const draw = () => {
     const q = $('#q').value.trim();
     const f = ms.filter(m => (!q || m.name.includes(q)) && (filterTrainer === 'all' || m.trainerId === filterTrainer));
-    $('#mc').textContent = f.length + '명';
-    $('#ml').innerHTML = f.length ? f.map(m => `<div class="m" data-id="${esc(m.id)}" tabindex="0">${m.lastGrade ? `<span class="gbadge g${esc(m.lastGrade)}">${esc(m.lastGrade)}</span>` : '<span class="gbadge mute">-</span>'}<div style="flex:1"><b>${esc(m.name)}</b> <span class="mute" style="font-size:13px">${esc(memberLine(m))}${m.phone ? ' · ' + esc(m.phone) : ''}</span><div class="mute" style="font-size:12.5px">${m.testCount ? `최근 검사 ${esc(m.lastDate)} · ${esc(m.lastScore)}점 · 검사 ${esc(m.testCount)}회` : '검사 기록 없음'}${isAdmin() ? ` · 담당 ${esc(trainerName(m.trainerId))}` : ''}</div></div><span class="mute">›</span></div>`).join('')
-      : `<p class="mute">${q ? '찾는 회원이 없어요.' : '아직 등록된 회원이 없어요. 왼쪽에서 첫 회원을 등록하세요.'}</p>`;
+    const tests = f.reduce((s, m) => s + (m.testCount || 0), 0);
+    $('#mc').textContent = `${f.length}명 · 결과지 ${tests}장`;
+    $('#ml').innerHTML = f.length ? f.map(m => `<div class="m" data-id="${esc(m.id)}" tabindex="0" role="button">
+      <div style="flex:1"><b>${esc(m.name)}</b> <span class="mute">님</span><div class="mute" style="font-size:12.5px">${m.testCount ? `최근 검사 ${esc(m.lastDate)} · ${esc(m.testCount)}회` : '검사 기록 없음'}${isAdmin() ? ` · 담당 ${esc(trainerName(m.trainerId))}` : ''}</div></div>
+      ${m.lastGrade ? `<span class="gbadge g${esc(m.lastGrade)}" style="width:38px;height:38px">${esc(m.lastGrade)}</span><span style="min-width:44px;text-align:right"><b style="font-size:17px">${esc(m.lastScore)}</b><span class="mute" style="font-size:12px">점</span></span>` : '<span class="mute" style="font-size:12.5px">검사 전</span>'}</div>`).join('')
+      : `<p class="mute">${q ? '찾는 회원이 없어요.' : '아직 결과지가 없어요. "체형분석 시작"을 눌러 첫 회원을 검사하세요.'}</p>`;
   };
   if ($('#tfil')) { $('#tfil').value = filterTrainer; $('#tfil').onchange = e => { filterTrainer = e.target.value; draw(); }; }
   draw();
   $('#q').oninput = draw;
-  $('#ml').onclick = e => { const d = e.target.closest('.m'); if (d) go({ name: 'member', id: d.dataset.id }); };
-  $('#ml').onkeydown = e => { if (e.key === 'Enter') { const d = e.target.closest('.m'); if (d) go({ name: 'member', id: d.dataset.id }); } };
-  $('#newm').onsubmit = async e => {
-    e.preventDefault(); const f = new FormData(e.target); e.target.querySelector('button').disabled = true;
+  const open = e => { const d = e.target.closest('.m'); if (d) go({ name: 'member', id: d.dataset.id }); };
+  $('#ml').onclick = open; $('#ml').onkeydown = e => { if (e.key === 'Enter') open(e); };
+  $('#start').onclick = () => newMemberModal(ms);
+}
+function newMemberModal(ms) {
+  const d = document.createElement('div'); d.className = 'modal';
+  d.innerHTML = `<div><h2>체형분석 시작</h2><p class="mute" style="margin-top:0;font-size:13px">새 회원이면 정보를 적고, 이미 있는 회원이면 아래에서 고르세요.</p>
+    <input id="pick" placeholder="기존 회원 이름으로 찾기" style="margin-bottom:6px"><div id="pl" class="hm-ml" style="max-height:160px;overflow:auto;margin-bottom:14px"></div>
+    <form id="newm" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+      <b style="grid-column:1/-1">새 회원</b>
+      <label style="grid-column:1/-1">이름<input name="name" required maxlength="20"></label>
+      <label>성별<select name="gender"><option value="F">여</option><option value="M">남</option></select></label>
+      <label>나이<input name="age" type="number" min="5" max="100" required inputmode="numeric"></label>
+      <label>키(cm)<input name="height" type="number" min="100" max="220" required inputmode="numeric"></label>
+      <label>연락처 뒷자리(선택)<input name="phone" maxlength="4" inputmode="numeric"></label>
+      ${isAdmin() ? `<label style="grid-column:1/-1">담당 트레이너<select name="trainer">${trainerOptions(me.uid)}</select></label>` : ''}
+      <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="ghost" id="cx">닫기</button><button class="pri">등록하고 사진 찍기</button></div>
+    </form></div>`;
+  document.body.append(d);
+  const pl = () => { const q = d.querySelector('#pick').value.trim(); const f = q ? ms.filter(m => m.name.includes(q)).slice(0, 8) : []; d.querySelector('#pl').innerHTML = f.map(m => `<div class="m" data-id="${esc(m.id)}" role="button" tabindex="0"><b>${esc(m.name)}</b><span class="mute" style="font-size:12.5px;flex:1">${esc(memberLine(m))}</span><span class="tag t-warn">재검사</span></div>`).join('') || (q ? '<p class="mute" style="font-size:13px">찾는 회원이 없어요.</p>' : ''); };
+  d.querySelector('#pick').oninput = pl;
+  d.querySelector('#pl').onclick = e => { const m = e.target.closest('.m'); if (m) { d.remove(); go({ name: 'capture', id: m.dataset.id }); } };
+  d.querySelector('#cx').onclick = () => d.remove();
+  d.querySelector('#newm').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target); const btn = e.target.querySelector('button.pri'); btn.disabled = true;
     const tid = isAdmin() ? f.get('trainer') : me.uid;
     const m = { id: uid(), name: f.get('name').trim(), gender: f.get('gender'), age: +f.get('age'), height: +f.get('height'), phone: f.get('phone').trim(), trainerId: tid, trainerName: trainerName(tid), created: Date.now(), testCount: 0, tests: [] };
-    try { await saveMemberInfo(m); go({ name: 'capture', id: m.id }); } catch (err) { console.error(err); toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.'); e.target.querySelector('button').disabled = false; }
+    try { await saveMemberInfo(m); d.remove(); go({ name: 'capture', id: m.id }); } catch (err) { console.error(err); toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.'); btn.disabled = false; }
   };
 }
 

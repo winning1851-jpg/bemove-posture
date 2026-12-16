@@ -34,6 +34,24 @@ header h1{margin:0;font-size:16px;line-height:1.2}
 header small{display:block;color:var(--mute);font-size:11.5px;letter-spacing:.04em}
 header .sp{flex:1}
 [hidden]{display:none!important}
+.hm{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:stretch}
+.hm-hero{position:relative;overflow:hidden;border-radius:16px;padding:clamp(22px,3vw,36px);background:linear-gradient(160deg,#2f2f2f,#232323);border:1px solid #3a3a3a;display:flex;flex-direction:column;gap:14px}
+.hm-hero::after{content:"";position:absolute;right:-60px;top:-30px;width:260px;height:300px;border:26px solid #f26a2e14;border-radius:36px;transform:rotate(28deg);pointer-events:none}
+.hm-logo svg{width:96px;height:auto;display:block}
+.hm-hero h1{margin:0;font-size:clamp(28px,3.4vw,40px);line-height:1.15;letter-spacing:-.02em}
+.hm-hero p{margin:0;color:#c9c9c9;max-width:34em}
+.hm-tags{display:flex;flex-wrap:wrap;gap:6px}
+.hm-tags span{font-size:12.5px;background:#3a3a3a;border-radius:6px;padding:4px 10px;color:#ddd}
+.hm-start{align-self:flex-start;height:54px;padding:0 28px;font-size:17px;border-radius:12px;box-shadow:0 10px 28px #f26a2e40;margin-top:6px}
+.hm-list{display:flex;flex-direction:column}
+.hm-ml{display:grid;gap:8px;max-height:420px;overflow:auto}
+.hm-ml .m{display:flex;align-items:center;gap:12px;padding:12px 14px;background:#353535;border:1px solid transparent;border-radius:10px;cursor:pointer}
+.hm-ml .m:hover,.hm-ml .m:focus-visible{border-color:var(--or)}
+.hm-install{margin-top:16px}
+.hm-install h2{margin-bottom:10px}
+.hm-ins{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;font-size:13.5px}
+.hm-ins p{margin:4px 0 0;color:#bbb}
+@media(max-width:860px){.hm{grid-template-columns:1fr}}
 body.out main{max-width:none;padding:0}
 .lg{min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(340px,460px);background:#0a0a0a;position:relative;overflow:hidden}
 .lg::before{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 0 58%,#ff6a1f14 58% 61%,transparent 61%),radial-gradient(70% 60% at 30% 45%,#3b1c0c 0%,transparent 70%),repeating-linear-gradient(0deg,#ffffff05 0 1px,transparent 1px 48px),repeating-linear-gradient(90deg,#ffffff05 0 1px,transparent 1px 48px);pointer-events:none}
@@ -147,7 +165,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
 </head>
 <body>
 <header>
-  <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="9" fill="#f26a2e"/><text x="20" y="18" text-anchor="middle" font-size="10" font-weight="900" fill="#fff" font-family="Pretendard,sans-serif">BE</text><text x="20" y="30" text-anchor="middle" font-size="8.5" font-weight="900" fill="#fff" font-family="Pretendard,sans-serif">MOVE</text></svg>
+  <svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 4 90 27v46L50 96 10 73V27Z" fill="none" stroke="#f26a2e" stroke-width="7" stroke-linejoin="round"/><g fill="#f26a2e" font-family="Pretendard,sans-serif" font-weight="900" text-anchor="middle" font-size="27"><text x="50" y="45">B</text><text x="33" y="76">M</text><text x="67" y="76">G</text></g></svg>
   <div><h1>비무브짐 천곡점 체형분석기</h1><small>BE:MOVE GYM POSTURE CHECK</small></div>
   <div class="sp"></div>
   <span id="who"></span>
@@ -156,7 +174,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   <button class="sm" id="acctBtn" hidden>내 계정</button>
 </header>
 <main id="app"><p class="mute">불러오는 중…</p></main>
-<script type="module" src="app.js?v=6"></script>
+<script type="module" src="app.js?v=7"></script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body>
 </html>
