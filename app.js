@@ -1,7 +1,8 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js';
+import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=6';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js';
+import { firebaseConfig } from './firebase-config.js?v=6';
+import { HERO_SVG } from './hero.js?v=6';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -105,17 +106,19 @@ const EMBLEM = `<svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradi
   <path d="M60 41v30M60 71l-14 22M60 71l14 22M42 54l18-6 18 6" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
   <path d="M60 18v84" stroke="#fff" stroke-opacity=".35" stroke-width="1.5" stroke-dasharray="3 4"/></svg>`;
 function loginShell(inner) {
+  const ecg = flip => `<svg class="ecg" viewBox="0 0 120 24" aria-hidden="true"${flip ? ' style="transform:scaleX(-1)"' : ''}><path d="M0 12h52l6-9 7 18 6-14 4 5h45" fill="none" stroke="#ff7a2e" stroke-width="2" stroke-linejoin="round"/></svg>`;
   app.innerHTML = `<div class="lg">
-    <div class="lg-art" aria-hidden="true"><svg viewBox="0 0 400 800" preserveAspectRatio="xMidYMid meet"><g stroke="#f26a2e" fill="none" stroke-linecap="round">
-      <path d="M200 40v720" stroke-opacity=".25" stroke-dasharray="6 10"/>
-      <g stroke-width="3" stroke-opacity=".55"><circle cx="200" cy="150" r="34"/><path d="M200 184v190M130 250l70-26 70 26M200 374l-50 170 -6 150M200 374l50 170 6 150"/></g>
-      <g fill="#f26a2e" stroke="none"><circle cx="130" cy="250" r="7"/><circle cx="270" cy="250" r="7"/><circle cx="200" cy="374" r="7"/><circle cx="150" cy="544" r="7"/><circle cx="250" cy="544" r="7"/><circle cx="144" cy="694" r="7"/><circle cx="256" cy="694" r="7"/></g>
-      <path d="M90 250h220M110 374h180" stroke-opacity=".3"/></g></svg></div>
-    <div class="lg-card">
+    <section class="lg-hero">
+      <div class="lg-badge">${ecg(0)}<span>비무브짐 자체 체형분석 시스템</span>${ecg(1)}</div>
+      <div class="lg-fig">${HERO_SVG}</div>
+      <h2 class="lg-copy">같은 운동을 해도<br>효과가 다른 이유,<br><em>내 체형<svg viewBox="0 0 200 18" preserveAspectRatio="none" aria-hidden="true"><path d="M3 12 C60 4 120 2 197 7" stroke="#ff6a1f" stroke-width="5" fill="none" stroke-linecap="round"/></svg></em>에 있을 수 있습니다.</h2>
+      <p class="lg-points"><span>정면 · 옆모습 · 뒷모습 AI 분석</span><span>16개 항목 자세 점수</span><span>맞춤 운동 처방</span></p>
+    </section>
+    <section class="lg-card">
       <div class="lg-brand">${EMBLEM}<div><b>BE:MOVE GYM</b><span>천곡점 · POSTURE LAB</span></div></div>
       ${inner}
-      <p class="lg-foot">비무브짐 천곡점 직원 전용 · 체형분석 시스템</p>
-    </div></div>`;
+      <p class="lg-foot">비무브짐 천곡점 직원 전용</p>
+    </section></div>`;
 }
 async function viewLogin(msg = '') {
   let hasAdmin = true;
