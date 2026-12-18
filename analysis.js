@@ -2,7 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const VIEWS = { front: '정면', side: '옆모습', back: '뒷모습' };
-const VIEW_LR = { front: 'L · R', side: 'F · B', back: 'L · R' };
+const VIEW_LR = { front: '', side: '', back: '' };
 const PARTS = { neck: '목·머리', shoulder: '어깨·등', pelvis: '허리·골반', knee: '무릎·다리', foot: '발·발목' };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -56,8 +56,12 @@ function toPoints(lm, view) {
     pts[k] = { x: (lm[a].x * va + lm[b].x * vb) / w, y: (lm[a].y * va + lm[b].y * vb) / w };
   };
   if (view === 'side') {
+    // 옆모습: 카메라에 가까운 쪽(잘 보이는 쪽) 관절만 사용. 양쪽 평균은 가려진 쪽 추정값이 섞여 부정확함
+    const ks = ['ear', 'sh', 'hip', 'knee', 'ank', 'heel', 'toe'];
+    const vis = s => ks.reduce((t, k) => t + (lm[MP[k][s]].visibility ?? 0.5), 0);
+    const s = vis(0) >= vis(1) ? 0 : 1;
     pts.nose = P(0);
-    for (const k of ['ear', 'sh', 'hip', 'knee', 'ank', 'heel', 'toe']) avg(k, ...MP[k]);
+    for (const k of ks) pts[k] = P(MP[k][s]);
   } else {
     if (view === 'front') pts.nose = P(0);
     const keys = view === 'front' ? ['ear', 'sh', 'hip', 'knee', 'ank'] : ['ear', 'sh', 'hip', 'knee', 'ank', 'heel'];
@@ -66,26 +70,120 @@ function toPoints(lm, view) {
   return pts;
 }
 const PT_LABEL = { nose: '코', ear: '귀', sh: '어깨', hip: '골반', knee: '무릎', ank: '발목', heel: '뒤꿈치', toe: '발끝' };
-const ptLabel = k => { const b = k.replace(/[LR]$/, ''); const s = k.endsWith('L') && k !== b ? '왼' : k.endsWith('R') && k !== b ? '오' : ''; return (s ? s + ' ' : '') + (PT_LABEL[b] || k); };
+const ptLabel = k => PT_LABEL[k.replace(/[LR]$/, '')] || k;
+// 여러 번 인식한 결과를 평균 (이름 붙은 점 기준)
+function avgPts(list) {
+  const out = {};
+  for (const k of Object.keys(list[0])) { const ps = list.map(p => p[k]).filter(Boolean); out[k] = { x: ps.reduce((s, p) => s + p.x, 0) / ps.length, y: ps.reduce((s, p) => s + p.y, 0) / ps.length }; }
+  return out;
+}
+// 사진 바로 세우기: 어떻게 찍어도 머리가 위, 발이 아래인 세로 사진(3:4)으로 맞춤
+function rotCanvas(src, quarter) { // quarter: 시계방향 90° 횟수
+  const W = src.width, H = src.height, c = document.createElement('canvas');
+  const q = ((quarter % 4) + 4) % 4; c.width = q % 2 ? H : W; c.height = q % 2 ? W : H;
+  const g = c.getContext('2d'); g.translate(c.width / 2, c.height / 2); g.rotate(q * Math.PI / 2); g.drawImage(src, -W / 2, -H / 2); return c;
+}
+async function normalizePhoto(source, maxHi = 1600) {
+  let url = null, img;
+  if (typeof source === 'string') img = await loadImg(source); else { url = URL.createObjectURL(source); img = await loadImg(url); }
+  try {
+    const s = Math.min(1, maxHi / Math.max(img.naturalWidth, img.naturalHeight));
+    let c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    let pl = null; try { pl = await loadPoser(); } catch { }
+    let lm = null, rotated = 0;
+    if (pl) {
+      const small = q => { const r = rotCanvas(c, q), k = Math.min(1, 640 / Math.max(r.width, r.height)), t = document.createElement('canvas'); t.width = r.width * k; t.height = r.height * k; t.getContext('2d').drawImage(r, 0, 0, t.width, t.height); return t; };
+      const det = q => { try { return pl.detect(small(q)).landmarks?.[0] || null; } catch { return null; } };
+      lm = det(0);
+      if (lm) {
+        // 몸 방향(발목 가운데 → 코)이 위를 향하도록 90° 단위로 돌림
+        const ft = mid(lm[27], lm[28]), hd = lm[0], W0 = c.width, H0 = c.height;
+        const ang = Math.atan2((hd.x - ft.x) * W0, -(hd.y - ft.y) * H0) * 180 / Math.PI; // 0 = 위쪽
+        rotated = ((Math.round(-ang / 90) % 4) + 4) % 4;
+      } else { for (const q of [1, 3, 2]) { if ((lm = det(q))) { rotated = q; break; } } }
+      if (rotated) { c = rotCanvas(c, rotated); lm = det(0); }
+    }
+    // 세로 3:4로 사람 가운데 맞춰 자르기 (모자라면 어두운 여백)
+    const W = c.width, H = c.height;
+    let cx = W / 2, top = 0, bot = H;
+    // 인식이 믿을 만할 때만 사람 기준으로 자름 (머리·발목이 보이고 키가 사진의 40% 이상)
+    if (lm && !((lm[0].visibility ?? 1) > 0.3 && Math.max(lm[27].visibility ?? 1, lm[28].visibility ?? 1) > 0.3 && Math.max(lm[27].y, lm[28].y) - lm[0].y > 0.4)) lm = null;
+    if (lm) {
+      const vis = lm.filter(p => (p.visibility ?? 1) > 0.3), xs = vis.map(p => p.x * W), ys = vis.map(p => p.y * H);
+      const y0 = Math.min(...ys), y1 = Math.max(...ys), bh = y1 - y0;
+      top = Math.max(0, y0 - bh * 0.14); bot = Math.min(H, y1 + bh * 0.07); cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    }
+    let ch = bot - top, cw = ch * 3 / 4;
+    if (!lm) { if (W / H > 3 / 4) { ch = H; cw = H * 3 / 4; top = 0; } else { cw = W; ch = W * 4 / 3; top = (H - ch) / 2; } }
+    const out = document.createElement('canvas'); out.width = Math.round(cw); out.height = Math.round(ch);
+    const g = out.getContext('2d'); g.fillStyle = '#1b1b1b'; g.fillRect(0, 0, out.width, out.height);
+    g.drawImage(c, -(cx - cw / 2), -top);
+    const k = Math.min(1, 900 / Math.max(out.width, out.height)), st = document.createElement('canvas');
+    st.width = Math.round(out.width * k); st.height = Math.round(out.height * k); st.getContext('2d').drawImage(out, 0, 0, st.width, st.height);
+    return { hi: out, dataUrl: st.toDataURL('image/jpeg', .82), rotated };
+  } finally { if (url) URL.revokeObjectURL(url); }
+}
+// 정확도 보완: ① 원본 해상도로 1차 인식 → ② 사람 주변만 잘라 크게 다시 인식 → ③ 좌우 뒤집어 한 번 더 인식해 평균
+async function detectPose(src, view) {
+  const pl = await loadPoser();
+  const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
+  const run = (cvs) => { const r = pl.detect(cvs); return r.landmarks?.[0] || null; };
+  const canvasOf = (sx, sy, sw, sh, flip, maxS = 1280) => {
+    const s = Math.min(1, maxS / Math.max(sw, sh)) || 1, c = document.createElement('canvas');
+    c.width = Math.round(sw * s); c.height = Math.round(sh * s); const g = c.getContext('2d');
+    if (flip) { g.translate(c.width, 0); g.scale(-1, 1); }
+    g.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height); return c;
+  };
+  const first = run(canvasOf(0, 0, W, H, false));
+  if (!first) return null;
+  // 사람 영역 (잘 보이는 점 기준) + 여유
+  const vis = first.filter(p => (p.visibility ?? 1) > 0.3);
+  const xs = vis.map(p => p.x * W), ys = vis.map(p => p.y * H);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const bh = y1 - y0, bw = x1 - x0, padY = bh * 0.12, padX = Math.max(bw * 0.35, bh * 0.15);
+  x0 = Math.max(0, x0 - padX); x1 = Math.min(W, x1 + padX); y0 = Math.max(0, y0 - padY * 1.3); y1 = Math.min(H, y1 + padY);
+  const cw = x1 - x0, ch = y1 - y0;
+  const sets = [toPoints(first, view)];
+  const visScore = [first];
+  if (cw > 20 && ch > 20) {
+    for (const flip of [false, true]) {
+      const lm = run(canvasOf(x0, y0, cw, ch, flip));
+      if (!lm) continue;
+      const back = lm.map(p => ({ ...p, x: (x0 + (flip ? 1 - p.x : p.x) * cw) / W, y: (y0 + p.y * ch) / H }));
+      sets.push(toPoints(back, view)); visScore.push(back);
+    }
+  }
+  // 1차(전체 사진) 결과는 잘라낸 결과가 있으면 제외
+  const use = sets.length > 1 ? sets.slice(1) : sets;
+  const pts = avgPts(use);
+  // 어긋남(여러 번 인식한 점끼리의 차이)과 가시도 → 확인 필요한 점
+  const spread = {};
+  for (const k of Object.keys(pts)) spread[k] = Math.max(...use.map(p => Math.hypot((p[k].x - pts[k].x) * W, (p[k].y - pts[k].y) * H))) / H;
+  const lowVis = Math.min(...visScore.map(lm => Math.min(...[11, 12, 23, 24, 25, 26, 27, 28].map(i => lm[i].visibility ?? 1))));
+  const check = Object.keys(pts).filter(k => spread[k] > 0.015);
+  return { pts, check, lowVis };
+}
 
 /* ---------------- 지표 정의 ---------------- */
 const ITEMS = {
-  shoulder: { name: '어깨 높이', view: 'front', part: 'shoulder', unit: '°', t: [1.2, 2.5] },
-  pelvis: { name: '골반 높이', view: 'front', part: 'pelvis', unit: '°', t: [1.2, 2.5] },
-  head: { name: '머리 기울기', view: 'front', part: 'neck', unit: '°', t: [2, 4] },
-  shift: { name: '몸 중심 쏠림', view: 'front', part: 'pelvis', unit: '%', t: [4, 8] },
-  kneeL: { name: '왼쪽 무릎 정렬', view: 'front', part: 'knee', unit: '°', t: [4, 8] },
-  kneeR: { name: '오른쪽 무릎 정렬', view: 'front', part: 'knee', unit: '°', t: [4, 8] },
-  fhead: { name: '거북목(머리 앞 쏠림)', view: 'side', part: 'neck', unit: '°', t: [10, 18] },
-  trunk: { name: '상체 앞뒤 기울기', view: 'side', part: 'shoulder', unit: '%', t: [6, 11], signed: true },
-  pfwd: { name: '골반 앞 밀림', view: 'side', part: 'pelvis', unit: '%', t: [7, 12], signed: true },
-  plumb: { name: '귀·발목 수직선', view: 'side', part: 'pelvis', unit: '°', t: [4, 7], signed: true },
-  kflex: { name: '무릎 굽힘', view: 'side', part: 'knee', unit: '°', t: [5, 10], signed: true },
-  scapB: { name: '견갑·어깨 높이(뒤)', view: 'back', part: 'shoulder', unit: '°', t: [1.2, 2.5] },
-  pelvisB: { name: '골반 높이(뒤)', view: 'back', part: 'pelvis', unit: '°', t: [1.2, 2.5] },
-  leanB: { name: '상체 좌우 기울기', view: 'back', part: 'pelvis', unit: '°', t: [2, 4] },
-  heelL: { name: '왼쪽 발뒤꿈치 정렬', view: 'back', part: 'foot', unit: '°', t: [4, 8] },
-  heelR: { name: '오른쪽 발뒤꿈치 정렬', view: 'back', part: 'foot', unit: '°', t: [4, 8] }
+  // t: [정상 상한, 주의 상한]. 이름 뒤 ◀ ▶ 는 사진에서 그 다리가 있는 쪽
+  shoulder: { name: '어깨 높이', view: 'front', part: 'shoulder', unit: '°', t: [1.5, 3], how: '양쪽 어깨 점을 이은 선이 수평선과 이루는 각도' },
+  pelvis: { name: '골반 높이', view: 'front', part: 'pelvis', unit: '°', t: [1.5, 3], how: '양쪽 골반(고관절) 점을 이은 선이 수평선과 이루는 각도' },
+  head: { name: '머리 기울기', view: 'front', part: 'neck', unit: '°', t: [2, 4], how: '양쪽 귀를 이은 선이 수평선과 이루는 각도' },
+  shift: { name: '몸 중심 쏠림', view: 'front', part: 'pelvis', unit: '%', t: [4, 8], how: '어깨 가운데가 두 발목 가운데에서 옆으로 벗어난 거리 (어깨 너비 대비 %)' },
+  kneeL: { name: '무릎 정렬 ▶', view: 'front', part: 'knee', unit: '°', t: [5, 9], how: '엉덩이-무릎-발목이 일직선(180°)에서 꺾인 각도' },
+  kneeR: { name: '무릎 정렬 ◀', view: 'front', part: 'knee', unit: '°', t: [5, 9], how: '엉덩이-무릎-발목이 일직선(180°)에서 꺾인 각도' },
+  fhead: { name: '거북목(머리 앞 쏠림)', view: 'side', part: 'neck', unit: '°', t: [10, 18], how: '어깨에서 세운 수직선과 어깨-귀 선 사이의 각도 (귀가 앞으로 나온 만큼)' },
+  trunk: { name: '상체 앞뒤 기울기', view: 'side', part: 'shoulder', unit: '%', t: [6, 11], signed: true, how: '어깨가 골반 수직선에서 앞(+)·뒤(-)로 벗어난 거리 (몸통 길이 대비 %)' },
+  pfwd: { name: '골반 앞 밀림', view: 'side', part: 'pelvis', unit: '%', t: [7, 12], signed: true, how: '골반이 발목 수직선에서 앞(+)·뒤(-)로 벗어난 거리 (다리 길이 대비 %)' },
+  plumb: { name: '귀·발목 수직선', view: 'side', part: 'pelvis', unit: '°', t: [4, 7], signed: true, how: '발목에서 세운 수직선과 발목-귀 선 사이의 각도 (+ 앞, - 뒤)' },
+  kflex: { name: '무릎 굽힘', view: 'side', part: 'knee', unit: '°', t: [5, 10], signed: true, how: '엉덩이-무릎-발목이 일직선(180°)에서 꺾인 각도 (+ 굽힘, - 뒤로 젖힘)' },
+  scapB: { name: '어깨 높이(뒤)', view: 'back', part: 'shoulder', unit: '°', t: [1.5, 3], how: '뒤에서 양쪽 어깨 점을 이은 선이 수평선과 이루는 각도' },
+  pelvisB: { name: '골반 높이(뒤)', view: 'back', part: 'pelvis', unit: '°', t: [1.5, 3], how: '뒤에서 양쪽 골반 점을 이은 선이 수평선과 이루는 각도' },
+  leanB: { name: '상체 좌우 기울기', view: 'back', part: 'pelvis', unit: '°', t: [2, 4], how: '골반 가운데에서 세운 수직선과 골반-어깨 가운데 선 사이의 각도' },
+  heelL: { name: '발뒤꿈치 정렬 ◀', view: 'back', part: 'foot', unit: '°', t: [5, 9], how: '종아리 선(무릎-발목)과 뒤꿈치 선(발목-뒤꿈치) 사이의 각도' },
+  heelR: { name: '발뒤꿈치 정렬 ▶', view: 'back', part: 'foot', unit: '°', t: [5, 9], how: '종아리 선(무릎-발목)과 뒤꿈치 선(발목-뒤꿈치) 사이의 각도' }
 };
 const deg = r => r * 180 / Math.PI;
 const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -103,29 +201,30 @@ const px = (pts, w, h) => Object.fromEntries(Object.entries(pts).map(([k, p]) =>
 
 function computeView(view, ptsN, w, h) {
   const p = px(ptsN, w, h), out = {};
-  const side = s => s === 'L' ? '왼쪽' : '오른쪽';
+  // 화살표: 사진 기준 방향 (낮은 쪽, 기운 쪽)
+  const AR = d => d > 0 ? '→' : '←';
   if (view === 'front') {
-    const higher = (k) => p[k + 'L'].y < p[k + 'R'].y ? 'L' : 'R';
-    let v = tilt(p.shL, p.shR), s = higher('sh');
-    out.shoulder = { v, desc: `${side(s)} 어깨가 더 높습니다.`, pat: 'shoulderDiff', side: s };
-    v = tilt(p.hipL, p.hipR); s = higher('hip');
-    out.pelvis = { v, desc: `${side(s)} 골반이 더 높습니다.`, pat: 'pelvisDiff', side: s };
-    v = tilt(p.earL, p.earR); s = p.earL.y > p.earR.y ? 'L' : 'R';
-    out.head = { v, desc: v < ITEMS.head.t[0] ? '머리가 똑바로 서 있습니다.' : `머리가 ${side(s)}으로 기울어 있습니다.`, pat: 'headTilt', side: s };
+    const lowDir = (a, b) => Math.sign((a.y > b.y ? a.x : b.x) - (a.y > b.y ? b.x : a.x)); // 낮은 끝이 있는 쪽
+    let v = tilt(p.shL, p.shR), s = lowDir(p.shL, p.shR);
+    out.shoulder = { v, desc: v < ITEMS.shoulder.t[0] ? '어깨선이 거의 수평입니다.' : `어깨선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.`, pat: 'shoulderDiff', dir: s, line: ['shL', 'shR'] };
+    v = tilt(p.hipL, p.hipR); s = lowDir(p.hipL, p.hipR);
+    out.pelvis = { v, desc: v < ITEMS.pelvis.t[0] ? '골반선이 거의 수평입니다.' : `골반선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.`, pat: 'pelvisDiff', dir: s, line: ['hipL', 'hipR'] };
+    v = tilt(p.earL, p.earR); s = lowDir(p.earL, p.earR);
+    out.head = { v, desc: v < ITEMS.head.t[0] ? '머리가 똑바로 서 있습니다.' : `머리가 ${r1(v)}° ${AR(s)} 방향으로 기울어 있습니다.`, pat: 'headTilt', dir: s, line: ['earL', 'earR'] };
     const sw = Math.abs(p.shL.x - p.shR.x) || 1, ms = mid(p.shL, p.shR), ma = mid(p.ankL, p.ankR);
-    const d = (ms.x - ma.x) / sw * 100; s = d > 0 ? 'L' : 'R'; // 정면: 화면 오른쪽(+x) = 회원 왼쪽
-    out.shift = { v: Math.abs(d), desc: `상체가 ${side(s)}으로 쏠려 있습니다(어깨 너비 대비).`, pat: 'shift', side: s };
+    const d = (ms.x - ma.x) / sw * 100; s = Math.sign(d) || 1;
+    out.shift = { v: Math.abs(d), desc: Math.abs(d) < ITEMS.shift.t[0] ? '상체가 두 발 가운데에 잘 놓여 있습니다.' : `상체 중심이 발 중심에서 ${AR(s)} 방향으로 어깨 너비의 ${r1(Math.abs(d))}%만큼 쏠려 있습니다.`, pat: 'shift', dir: s };
     for (const S of ['L', 'R']) {
       const k = kneeDev(p['hip' + S], p['knee' + S], p['ank' + S]);
       const out_ = S === 'L' ? 1 : -1; // 정면에서 바깥쪽 방향
       const valgus = k.dir * out_ < 0;
-      out['knee' + S] = { v: k.a, desc: k.a < ITEMS.kneeL.t[0] ? '엉덩이·무릎·발목이 거의 일직선입니다.' : valgus ? '무릎이 안쪽으로 모이는 경향(X다리)이 보입니다.' : '무릎이 바깥으로 벌어지는 경향(O다리)이 보입니다.', pat: valgus ? 'kneeValgus' : 'kneeVarus', side: S };
+      out['knee' + S] = { v: k.a, desc: k.a < ITEMS.kneeL.t[0] ? `엉덩이·무릎·발목이 거의 일직선입니다 (${r1(180 - k.a)}°).` : `다리 선이 ${r1(180 - k.a)}°로 꺾여 ${valgus ? '무릎이 안쪽으로 모이는 경향(X다리)' : '무릎이 바깥으로 벌어지는 경향(O다리)'}이 보입니다.`, pat: valgus ? 'kneeValgus' : 'kneeVarus', side: S, at: 'knee' + S };
     }
   }
   if (view === 'side') {
     const dir = Math.sign(p.toe.x - p.heel.x) || Math.sign(p.nose.x - p.ear.x) || 1; // 앞쪽 방향
     const fa = deg(Math.atan2((p.ear.x - p.sh.x) * dir, p.sh.y - p.ear.y));
-    out.fhead = { v: Math.max(0, fa), desc: fa < ITEMS.fhead.t[0] ? '귀가 어깨 위에 잘 놓여 있습니다.' : '귀가 어깨보다 앞으로 나와 있습니다. 목·어깨 부담이 커지기 쉬운 자세입니다.', pat: 'fhead' };
+    out.fhead = { v: Math.max(0, fa), desc: fa < ITEMS.fhead.t[0] ? `귀가 어깨 수직선 가까이 있습니다 (${r1(Math.max(0, fa))}°).` : `귀가 어깨 수직선보다 ${r1(fa)}° 앞으로 나와 있습니다. 목·어깨 부담이 커지기 쉬운 자세입니다.`, pat: 'fhead', at: 'sh' };
     const tr = (p.sh.x - p.hip.x) * dir / ((p.hip.y - p.sh.y) || 1) * 100;
     out.trunk = { v: tr, desc: Math.abs(tr) < ITEMS.trunk.t[0] ? '상체가 골반 위에 잘 쌓여 있습니다.' : tr < 0 ? '상체가 골반보다 뒤로 젖혀져 있습니다.' : '상체가 골반보다 앞으로 숙여져 있습니다.', pat: tr < 0 ? 'trunkBack' : 'trunkFwd' };
     const pf = (p.hip.x - p.ank.x) * dir / ((p.ank.y - p.hip.y) || 1) * 100;
@@ -133,23 +232,28 @@ function computeView(view, ptsN, w, h) {
     const pl = deg(Math.atan2((p.ear.x - p.ank.x) * dir, p.ank.y - p.ear.y));
     out.plumb = { v: pl, desc: Math.abs(pl) < ITEMS.plumb.t[0] ? '귀와 발목이 거의 수직선 위에 있습니다.' : pl > 0 ? '몸 전체가 앞으로 기울어 있습니다.' : '몸 전체가 뒤로 기울어 있습니다.', pat: 'lean' };
     const k = kneeDev(p.hip, p.knee, p.ank); const flex = k.dir * dir > 0;
-    out.kflex = { v: flex ? k.a : -k.a, desc: k.a < ITEMS.kflex.t[0] ? '서 있을 때 무릎이 잘 펴져 있습니다.' : flex ? '서 있을 때 무릎이 굽어 있습니다.' : '무릎이 뒤로 젖혀져(과신전) 있습니다.', pat: flex ? 'kneeFlex' : 'kneeHyper' };
+    out.kflex = { v: flex ? k.a : -k.a, desc: k.a < ITEMS.kflex.t[0] ? `서 있을 때 무릎이 잘 펴져 있습니다 (${r1(180 - k.a)}°).` : flex ? `무릎이 ${r1(180 - k.a)}°로 굽어 있습니다.` : `무릎이 일직선보다 ${r1(k.a)}° 뒤로 젖혀져(과신전) 있습니다.`, pat: flex ? 'kneeFlex' : 'kneeHyper', at: 'knee' };
   }
   if (view === 'back') {
-    const higher = (k) => p[k + 'L'].y < p[k + 'R'].y ? 'L' : 'R';
-    let v = tilt(p.shL, p.shR), s = higher('sh');
-    out.scapB = { v, desc: `뒤에서 볼 때 ${side(s)} 어깨가 더 높습니다.`, pat: 'shoulderDiff', side: s };
-    v = tilt(p.hipL, p.hipR); s = higher('hip');
-    out.pelvisB = { v, desc: `뒤에서 볼 때 ${side(s)} 골반이 더 높습니다.`, pat: 'pelvisDiff', side: s };
+    const lowDir = (a, b) => Math.sign((a.y > b.y ? a.x : b.x) - (a.y > b.y ? b.x : a.x));
+    let v = tilt(p.shL, p.shR), s = lowDir(p.shL, p.shR);
+    out.scapB = { v, desc: v < ITEMS.scapB.t[0] ? '어깨선이 거의 수평입니다.' : `어깨선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.`, pat: 'shoulderDiff', dir: s, line: ['shL', 'shR'] };
+    v = tilt(p.hipL, p.hipR); s = lowDir(p.hipL, p.hipR);
+    out.pelvisB = { v, desc: v < ITEMS.pelvisB.t[0] ? '골반선이 거의 수평입니다.' : `골반선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.`, pat: 'pelvisDiff', dir: s, line: ['hipL', 'hipR'] };
     const ms = mid(p.shL, p.shR), mh = mid(p.hipL, p.hipR);
-    const la = deg(Math.atan2(ms.x - mh.x, mh.y - ms.y)); s = la > 0 ? 'R' : 'L'; // 뒷모습: 화면 오른쪽 = 회원 오른쪽
-    out.leanB = { v: Math.abs(la), desc: Math.abs(la) < ITEMS.leanB.t[0] ? '상체가 골반 위에 곧게 서 있습니다.' : `상체가 ${side(s)}으로 기울어 있습니다.`, pat: 'shift', side: s };
+    const la = deg(Math.atan2(ms.x - mh.x, mh.y - ms.y)); s = Math.sign(la) || 1;
+    out.leanB = { v: Math.abs(la), desc: Math.abs(la) < ITEMS.leanB.t[0] ? '상체가 골반 위에 곧게 서 있습니다.' : `상체가 수직에서 ${r1(Math.abs(la))}° ${AR(s)} 방향으로 기울어 있습니다.`, pat: 'shift', dir: s };
     for (const S of ['L', 'R']) {
-      const a = p['ank' + S], hl = p['heel' + S];
-      const dx = a.x - hl.x, ang = deg(Math.atan2(Math.abs(dx), (hl.y - a.y) || 1e-6));
-      const toMid = S === 'L' ? 1 : -1; // 뒷모습: 왼발은 화면 왼쪽, 몸 중심은 +x
-      const inward = dx * toMid > 0;
-      out['heel' + S] = { v: ang, desc: ang < ITEMS.heelL.t[0] ? '뒤꿈치가 곧게 서 있습니다.' : inward ? '발뒤꿈치가 안쪽으로 무너지는 경향이 있습니다.' : '발뒤꿈치가 바깥으로 기우는 경향이 있습니다.', pat: inward ? 'heelIn' : 'heelOut', side: S };
+      const k = p['knee' + S], a = p['ank' + S], hl = p['heel' + S];
+      // 종아리 방향(무릎→발목)과 뒤꿈치 방향(발목→뒤꿈치) 사이 각도
+      const a1 = Math.atan2(a.x - k.x, a.y - k.y), a2 = Math.atan2(hl.x - a.x, (hl.y - a.y) || 1e-6);
+      let dA = deg(a2 - a1); if (dA > 180) dA -= 360; if (dA < -180) dA += 360;
+      const ang = Math.abs(dA);
+      const toMid = S === 'L' ? 1 : -1; // 뒷모습: 회원 왼발은 사진 왼쪽, 몸 가운데는 +x 방향
+      // 뒤꿈치 끝이 종아리 연장선보다 몸 바깥으로 나가면 = 뒤꿈치가 안쪽으로 무너짐(외반)
+      const lineX = a.x + (a.x - k.x) / ((a.y - k.y) || 1e-6) * (hl.y - a.y);
+      const inward = (hl.x - lineX) * toMid < 0;
+      out['heel' + S] = { v: ang, desc: ang < ITEMS.heelL.t[0] ? `뒤꿈치가 종아리와 거의 일직선입니다 (${r1(ang)}°).` : `뒤꿈치가 종아리 선에서 ${r1(ang)}° 꺾여 ${inward ? '안쪽으로 무너지는 경향' : '바깥으로 기우는 경향'}이 있습니다.`, pat: inward ? 'heelIn' : 'heelOut', side: S, at: 'ank' + S };
     }
   }
   return out;
@@ -241,27 +345,67 @@ function drawPose(cv, img, view, pts, opt = {}) {
   const c = cv.getContext('2d'); c.drawImage(img, 0, 0, W, H);
   if (!pts) return;
   const P = k => ({ x: pts[k].x * W, y: pts[k].y * H });
-  const lw = Math.max(2, W / 260);
+  const lw = Math.max(2, W / 260), COL = { ok: '#4cc38a', warn: '#f2b632', bad: '#ef5b5b' };
+  const res = opt.res || computeView(view, pts, W, H);
+  const stc = k => COL[status(k, res[k].v)];
   // 기준 수직선
-  let base;
-  if (view === 'side') base = P('ank'); else base = mid(P('ankL'), P('ankR'));
-  c.setLineDash([lw * 4, lw * 3]); c.strokeStyle = '#4fd1ff'; c.lineWidth = lw;
-  c.beginPath(); c.moveTo(base.x, 0); c.lineTo(base.x, H); c.stroke();
-  // 수평 기준선 (어깨/골반)
-  if (view !== 'side') {
-    c.strokeStyle = '#ffffff55';
-    for (const k of ['sh', 'hip']) { const y = Math.min(P(k + 'L').y, P(k + 'R').y); c.beginPath(); c.moveTo(Math.min(P(k + 'L').x, P(k + 'R').x) - W * .06, y); c.lineTo(Math.max(P(k + 'L').x, P(k + 'R').x) + W * .06, y); c.stroke(); }
-  }
-  c.setLineDash([]);
-  c.strokeStyle = '#ffd23f'; c.lineWidth = lw * 1.3; c.lineCap = 'round';
+  const base = view === 'side' ? P('ank') : mid(P('ankL'), P('ankR'));
+  c.setLineDash([lw * 4, lw * 3]); c.strokeStyle = '#4fd1ffaa'; c.lineWidth = lw;
+  c.beginPath(); c.moveTo(base.x, 0); c.lineTo(base.x, H); c.stroke(); c.setLineDash([]);
+  // 뼈대
+  c.strokeStyle = '#ffd23fcc'; c.lineWidth = lw * 1.2; c.lineCap = 'round';
   for (const [a, b] of BONES[view]) { if (!pts[a] || !pts[b]) continue; const A = P(a), B = P(b); c.beginPath(); c.moveTo(A.x, A.y); c.lineTo(B.x, B.y); c.stroke(); }
-  const r = Math.max(4, W / 110) * (opt.edit ? 1.6 : 1);
+  // 각도 표시
+  const fs = Math.max(14, Math.round(W / (opt.edit ? 24 : 17)));
+  const tag = (x, y, txt, col, align = 'center') => {
+    c.font = `800 ${fs}px Pretendard,sans-serif`; const tw = c.measureText(txt).width, pd = fs * .35, bw = tw + pd * 2, bh = fs * 1.35;
+    let bx = align === 'left' ? x : align === 'right' ? x - bw : x - bw / 2; bx = Math.max(2, Math.min(W - bw - 2, bx)); const by = Math.max(2, Math.min(H - bh - 2, y - bh / 2));
+    c.fillStyle = '#000000c0'; c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, bh, fs * .3) : c.rect(bx, by, bw, bh); c.fill();
+    c.strokeStyle = col; c.lineWidth = Math.max(1.5, lw * .7); c.stroke();
+    c.fillStyle = col; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillText(txt, bx + pd, by + bh / 2 + fs * .04);
+  };
+  const tri = (x, y, col, down = true) => { const s = fs * .45; c.fillStyle = col; c.beginPath(); c.moveTo(x - s, y + (down ? -s : s)); c.lineTo(x + s, y + (down ? -s : s)); c.lineTo(x, y + (down ? s : -s)); c.closePath(); c.fill(); };
+  const val = k => { const it = ITEMS[k]; return (it.signed && res[k].v > 0 ? '+' : '') + r1(res[k].v) + it.unit; };
+  if (!opt.edit || opt.angles) {
+    for (const [k, r] of Object.entries(res)) {
+      const col = stc(k);
+      if (r.line) { // 좌우 높이: 실제 선 + 수평 기준선 + 낮은 쪽 표시
+        let A = P(r.line[0]), B = P(r.line[1]); if (A.x > B.x) [A, B] = [B, A];
+        const ext = (B.x - A.x) * .18, hiY = Math.min(A.y, B.y);
+        c.setLineDash([lw * 3, lw * 2]); c.strokeStyle = '#ffffffaa'; c.lineWidth = lw * .8;
+        c.beginPath(); c.moveTo(A.x - ext, hiY); c.lineTo(B.x + ext, hiY); c.stroke(); c.setLineDash([]);
+        const dx = B.x - A.x, dy = B.y - A.y; c.strokeStyle = col; c.lineWidth = lw * 1.6;
+        c.beginPath(); c.moveTo(A.x - dx * .18, A.y - dy * .18); c.lineTo(B.x + dx * .18, B.y + dy * .18); c.stroke();
+        if (status(k, r.v) !== 'ok') { const low = A.y > B.y ? A : B; tri(low.x, low.y + fs * .9, col); }
+        const right = r.dir < 0 ? A : B; // 낮은 쪽 반대편 끝에 각도 글씨
+        const at = r.dir > 0 ? A : B; tag(at.x + (r.dir > 0 ? -ext - fs * .3 : ext + fs * .3), at.y - fs * .2, val(k), col, r.dir > 0 ? 'right' : 'left');
+      }
+      if (r.at && pts[r.at]) { const q = P(r.at), outx = q.x < base.x ? -1 : 1; tag(q.x + outx * fs * 1.1, q.y, val(k), col, outx < 0 ? 'right' : 'left'); }
+    }
+    if (view === 'side' && pts.sh && pts.ear) { // 거북목: 어깨 수직선과 귀
+      const S = P('sh'), E = P('ear'); c.setLineDash([lw * 3, lw * 2]); c.strokeStyle = '#ffffffaa'; c.lineWidth = lw * .8;
+      c.beginPath(); c.moveTo(S.x, S.y); c.lineTo(S.x, E.y - fs); c.stroke(); c.setLineDash([]);
+      c.strokeStyle = stc('fhead'); c.lineWidth = lw * 1.6; c.beginPath(); c.moveTo(S.x, S.y); c.lineTo(E.x, E.y); c.stroke();
+    }
+    if (view === 'back' && res.leanB) { const ms = mid(P('shL'), P('shR')), mh = mid(P('hipL'), P('hipR')); c.strokeStyle = stc('leanB'); c.lineWidth = lw * 1.4; c.beginPath(); c.moveTo(mh.x, mh.y); c.lineTo(ms.x, ms.y); c.stroke(); tag(ms.x, ms.y - fs * 1.6, val('leanB'), stc('leanB')); }
+  }
+  // 점
+  const r = Math.max(4, W / 110) * (opt.edit ? 1.5 : 1);
   for (const k of Object.keys(pts)) {
     if (k === 'nose' && view !== 'side' && !opt.edit) continue;
     const p = P(k); c.beginPath(); c.arc(p.x, p.y, r, 0, Math.PI * 2);
-    c.fillStyle = k === opt.active ? '#fff' : /L$/.test(k) ? '#f26a2e' : /R$/.test(k) ? '#4cc38a' : '#f26a2e'; c.fill();
+    c.fillStyle = k === opt.active ? '#fff' : (opt.check || []).includes(k) ? '#ff3b3b' : '#f26a2e'; c.fill();
     c.lineWidth = lw * .8; c.strokeStyle = '#000a'; c.stroke();
-    if (opt.edit) { c.font = `600 ${Math.round(r * 2)}px Pretendard,sans-serif`; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = r * .5; const t = ptLabel(k); c.strokeText(t, p.x + r * 1.4, p.y - r); c.fillText(t, p.x + r * 1.4, p.y - r); }
+    if (opt.edit) { c.font = `600 ${Math.round(r * 1.8)}px Pretendard,sans-serif`; c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = r * .5; const t = ptLabel(k); c.strokeText(t, p.x + r * 1.4, p.y - r); c.fillText(t, p.x + r * 1.4, p.y - r); }
+  }
+  // 돋보기: 점을 끌 때 손가락에 가려지지 않게 확대해서 보여줌
+  if (opt.edit && opt.active && pts[opt.active]) {
+    const p = P(opt.active), R = W * .17, Z = 2.6, cx = p.x < W / 2 ? W - R - 8 : R + 8, cy = R + 8;
+    c.save(); c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.clip();
+    c.drawImage(img, p.x - R / Z, p.y - R / Z, 2 * R / Z, 2 * R / Z, cx - R, cy - R, 2 * R, 2 * R);
+    c.strokeStyle = '#ff3b3b'; c.lineWidth = 2; c.beginPath(); c.moveTo(cx - R, cy); c.lineTo(cx + R, cy); c.moveTo(cx, cy - R); c.lineTo(cx, cy + R); c.stroke();
+    c.restore(); c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
+    c.font = `700 ${Math.round(R * .18)}px Pretendard,sans-serif`; c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(ptLabel(opt.active), cx, cy + R + R * .2); c.textAlign = 'left';
   }
 }
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
@@ -275,4 +419,4 @@ async function fileToData(file, max = 900) {
 }
 
 
-export { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, itemScore, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData, r1 };
+export { detectPose, normalizePhoto, $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, itemScore, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData, r1 };

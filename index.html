@@ -197,6 +197,10 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
 .io-arrow.downr{bottom:10px;right:22px}
 @keyframes iob{0%,100%{transform:translateY(0)}50%{transform:translateY(10px)}}
 .io-arrow.up{animation-name:iobu}@keyframes iobu{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+.norm{display:flex;gap:6px;flex-wrap:wrap;font-size:12px}.norm span{background:#1d1d1d;border-radius:6px;padding:2px 7px;color:#ccc}.norm span:nth-child(1) b{color:var(--ok)}.norm span:nth-child(2) b{color:var(--warn)}.norm span:nth-child(3) b{color:var(--bad)}
+.tips{display:grid;gap:3px;font-size:13px;color:#cfcfcf;background:#1d1d1d;border:1px solid #3a3a3a;border-radius:12px;padding:10px 14px;margin:6px 0 14px}.tips>b:first-child{color:var(--or)}
+.camguide{position:absolute;inset:0;pointer-events:none}.camguide i{position:absolute;left:8%;right:8%;border-top:2px dashed #f26a2ecc}.camguide .cg-head{top:6%}.camguide .cg-feet{top:94%}.camguide .cg-mid{left:50%;right:auto;top:0;bottom:0;border-top:0;border-left:2px dashed #4fd1ff88}
+.camguide span{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:13px;color:#fff;text-shadow:0 1px 4px #000}
 </style>
 </head>
 <body>
@@ -227,7 +231,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   setTimeout(function(){if(!window.__booted)__bootErr('시간 초과 (15초 동안 화면을 못 띄움)')},15000);
 })();
 </script>
-<script type="module" src="app.js?v=15"></script>
+<script type="module" src="app.js?v=16"></script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body>
 </html>

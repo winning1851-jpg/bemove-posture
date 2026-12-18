@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=15';
+import { detectPose, normalizePhoto, $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=16';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=15';
-import { HERO_SVG } from './hero.js?v=15';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=15';
+import { firebaseConfig } from './firebase-config.js?v=16';
+import { HERO_SVG } from './hero.js?v=16';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=16';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -680,7 +680,7 @@ async function viewCapture(id) {
       <div><h2 style="margin:0">${esc(m.name)} 님 사진 검사</h2><div class="mute" style="font-size:13px">${esc(memberLine(m))}</div></div>
       <div class="row"><label style="flex-direction:row">검사일<input type="date" id="dt" value="${today()}" style="width:auto"></label></div>
     </div>
-    <p class="mute" style="font-size:13px;margin:4px 0 14px">촬영 팁: 몸 전체가 나오게, 카메라는 배꼽 높이에서 수평으로. 몸에 붙는 옷, 맨발, 양발은 골반 너비로 편하게. 사진을 올린 뒤 점이 어긋나 있으면 끌어서 맞춰 주세요.</p>
+    <div class="tips"><b>정확하게 찍는 법</b><span>① 머리부터 발끝까지 다 나오게, 카메라는 <b>배꼽 높이</b>에서 기울이지 말고</span><span>② 2~3m 떨어져서, 몸에 붙는 옷 · 맨발 · 머리카락은 귀 뒤로</span><span>③ 양발은 골반 너비, 팔은 몸에서 살짝 떼고 편하게 서기</span><span>④ 가로로 찍어도 자동으로 세로로 바로 세워요. 빨간 점은 위치를 꼭 확인해 주세요</span></div>
     <div id="ai" class="mute" style="font-size:13px;margin-bottom:10px">AI 자세 인식 준비 중…</div>
     <div class="slots">${Object.entries(VIEWS).map(([v, n]) => `
       <div class="slot" data-v="${v}">
@@ -700,26 +700,29 @@ async function viewCapture(id) {
 
   for (const slot of app.querySelectorAll('.slot')) {
     const v = slot.dataset.v, box = slot.querySelector('.cv'), mini = slot.querySelector('.mini');
-    let img = null, cv = null, drag = null;
+    let img = null, hi = null, cv = null, drag = null, check = [];
     const updMini = () => {
       const d = draft.views[v]; if (!d) { mini.innerHTML = ''; return; }
       const r = computeView(v, d.pts, d.w, d.h);
-      mini.innerHTML = Object.entries(r).map(([k, o]) => { const st = status(k, o.v); return `<div><span>${ITEMS[k].name}</span><span><b>${fmtV({ ...ITEMS[k], v: o.v })}</b> <span class="tag ${ST[st][1]}">${ST[st][0]}</span></span></div>`; }).join('');
+      mini.innerHTML = (check.length ? `<div style="color:#ff6b6b;font-weight:700">빨간 점 ${check.length}개는 위치를 확인해 주세요</div>` : '') + Object.entries(r).map(([k, o]) => { const st = status(k, o.v); return `<div><span>${ITEMS[k].name}</span><span><b>${fmtV({ ...ITEMS[k], v: o.v })}</b> <span class="mute" style="font-size:11px">정상 ${ITEMS[k].t[0]}${ITEMS[k].unit} 미만</span> <span class="tag ${ST[st][1]}">${ST[st][0]}</span></span></div>`; }).join('');
     };
-    const redraw = (active) => { if (img && cv) drawPose(cv, img, v, draft.views[v]?.pts, { edit: true, active }); };
+    const redraw = (active) => { if (img && cv) drawPose(cv, img, v, draft.views[v]?.pts, { edit: true, angles: true, active, check }); };
     const detect = async () => {
       slot.querySelector('.redo').disabled = false;
-      let pts = null;
+      let pts = null; check = [];
       try {
-        const pl = await loadPoser(); const res = pl.detect(img);
-        if (res.landmarks?.[0]) pts = toPoints(res.landmarks[0], v);
-      } catch { }
+        const r = await detectPose(hi || img, v);
+        if (r) { pts = r.pts; check = r.check; if (r.lowVis < 0.5) toast(`${VIEWS[v]}: 가려진 관절이 있어요. 빨간 점과 발·발목 위치를 확인해 주세요.`, 4500); }
+      } catch (e) { console.error(e); }
       if (!pts) { pts = defaultPts(v); toast(`${VIEWS[v]}: 사람을 찾지 못했어요. 점을 직접 끌어서 맞춰 주세요.`, 4000); }
       draft.views[v] = { img: img.src, w: img.naturalWidth, h: img.naturalHeight, pts };
       redraw(); updMini(); refreshSave();
     };
-    const setImage = async (dataUrl) => {
-      img = await loadImg(dataUrl);
+    const setImage = async (source) => {
+      box.innerHTML = '<div class="ph">사진 바로 세우는 중…</div>';
+      let n; try { n = await normalizePhoto(source); } catch (e) { console.error(e); box.innerHTML = '<div class="ph">사진을 읽지 못했어요</div>'; return; }
+      hi = n.hi; img = await loadImg(n.dataUrl);
+      if (n.rotated) toast(`${VIEWS[v]}: 사진을 바로 세웠어요.`);
       box.innerHTML = ''; cv = document.createElement('canvas'); box.append(cv);
       drawPose(cv, img, v, null); box.insertAdjacentHTML('beforeend', '<div class="ph" style="position:absolute;inset:auto 0 8px;background:#000a">자세 인식 중…</div>');
       await detect(); box.querySelector('.ph')?.remove();
@@ -730,10 +733,10 @@ async function viewCapture(id) {
         for (const [k, q] of Object.entries(d.pts)) { const dd = Math.hypot((q.x - p.x) * p.sc, (q.y - p.y) * p.sc * d.h / d.w); if (dd < bd) { bd = dd; best = k; } }
         if (bd < 30) { drag = best; cv.setPointerCapture(e.pointerId); redraw(drag); e.preventDefault(); }
       };
-      cv.onpointermove = e => { if (!drag) return; const p = pos(e); draft.views[v].pts[drag] = { x: Math.max(0, Math.min(1, p.x)), y: Math.max(0, Math.min(1, p.y)) }; redraw(drag); };
+      cv.onpointermove = e => { if (!drag) return; const p = pos(e); draft.views[v].pts[drag] = { x: Math.max(0, Math.min(1, p.x)), y: Math.max(0, Math.min(1, p.y)) }; check = check.filter(k => k !== drag); redraw(drag); };
       cv.onpointerup = cv.onpointercancel = () => { if (drag) { drag = null; redraw(); updMini(); } };
     };
-    slot.querySelector('input[type=file]').onchange = async e => { const f = e.target.files[0]; if (f) await setImage(await fileToData(f)); e.target.value = ''; };
+    slot.querySelector('input[type=file]').onchange = async e => { const f = e.target.files[0]; if (f) await setImage(f); e.target.value = ''; };
     slot.querySelector('.redo').onclick = () => img && detect();
     slot.querySelector('.cam').onclick = () => camera(async d => setImage(d));
   }
@@ -759,10 +762,10 @@ async function camera(onShot) {
   try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 } }, audio: false }); }
   catch { toast('이 화면에서는 카메라를 쓸 수 없어요. 휴대폰·태블릿에서는 "사진 올리기"를 누르면 바로 촬영할 수 있어요.', 5000); return; }
   const d = document.createElement('div'); d.className = 'modal';
-  d.innerHTML = `<div style="width:min(720px,100%)"><video autoplay playsinline muted style="width:100%;border-radius:8px;background:#000"></video><div class="row" style="justify-content:space-between;margin-top:10px"><span class="mute" id="cd"></span><div class="row"><button class="ghost" id="cx">닫기</button><button id="t5">5초 후 촬영</button><button class="pri" id="sh">촬영</button></div></div></div>`;
+  d.innerHTML = `<div style="width:min(720px,100%)"><div style="position:relative"><video autoplay playsinline muted style="width:100%;border-radius:8px;background:#000;display:block"></video><div class="camguide"><i class="cg-head"></i><i class="cg-feet"></i><i class="cg-mid"></i><span>머리는 위 선, 발은 아래 선에 맞춰 주세요</span></div></div><div class="row" style="justify-content:space-between;margin-top:10px"><span class="mute" id="cd"></span><div class="row"><button class="ghost" id="cx">닫기</button><button id="t5">5초 후 촬영</button><button class="pri" id="sh">촬영</button></div></div></div>`;
   document.body.append(d); const vid = d.querySelector('video'); vid.srcObject = stream;
   const close = () => { stream.getTracks().forEach(t => t.stop()); d.remove(); };
-  const shot = () => { const c = document.createElement('canvas'); const s = Math.min(1, 900 / Math.max(vid.videoWidth, vid.videoHeight)); c.width = vid.videoWidth * s; c.height = vid.videoHeight * s; c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height); const u = c.toDataURL('image/jpeg', .8); close(); onShot(u); };
+  const shot = () => { const c = document.createElement('canvas'); const s = Math.min(1, 1600 / Math.max(vid.videoWidth, vid.videoHeight)); c.width = vid.videoWidth * s; c.height = vid.videoHeight * s; c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height); const u = c.toDataURL('image/jpeg', .9); close(); onShot(u); };
   d.querySelector('#cx').onclick = close; d.querySelector('#sh').onclick = shot;
   d.querySelector('#t5').onclick = () => { let n = 5; const cd = d.querySelector('#cd'); const it = setInterval(() => { cd.textContent = `${n}초 뒤 촬영`; if (n-- <= 0) { clearInterval(it); shot(); } }, 1000); };
 }
@@ -790,7 +793,7 @@ async function viewResult(id, tid) {
   </div>
   <div class="rhead"><div><div class="eyebrow">BE:MOVE GYM 체형분석 결과지</div><h2 style="margin:2px 0 0;font-size:26px">${esc(m.name)} 님</h2></div><div class="mute" style="font-size:13px">촬영일 ${esc(fmtD(t.date))}${t.created ? ' · 분석 ' + esc(fmtDT(t.created)) : ''} · ${esc(memberLine(m))}</div></div>
   <div class="rtop">
-    <div class="photos">${Object.entries(VIEWS).map(([v, n]) => `<div class="photo"><div class="cap"><span>${n}</span><span>${VIEW_LR[v]}</span></div>${t.views[v] ? `<canvas data-v="${v}"></canvas>` : '<div class="mute" style="aspect-ratio:3/4;display:grid;place-items:center;font-size:13px">사진 없음</div>'}<div class="foot"><b>${n}</b>${S.byView[v] != null ? `<span class="row" style="gap:8px"><span class="mute" style="font-size:13px">${S.byView[v]}점</span><span class="gbadge g${grade(S.byView[v])}">${grade(S.byView[v])}</span></span>` : ''}</div></div>`).join('')}</div>
+    <div class="photos">${Object.entries(VIEWS).map(([v, n]) => `<div class="photo"><div class="cap"><span>${n}</span><span></span></div>${t.views[v] ? `<canvas data-v="${v}"></canvas>` : '<div class="mute" style="aspect-ratio:3/4;display:grid;place-items:center;font-size:13px">사진 없음</div>'}<div class="foot"><b>${n}</b>${S.byView[v] != null ? `<span class="row" style="gap:8px"><span class="mute" style="font-size:13px">${S.byView[v]}점</span><span class="gbadge g${grade(S.byView[v])}">${grade(S.byView[v])}</span></span>` : ''}</div></div>`).join('')}</div>
     <div class="side">
       <div class="panel ring"><b>종합 자세 등급</b>
         <svg viewBox="0 0 120 120" width="150" style="margin:8px 0"><circle cx="60" cy="60" r="52" fill="none" stroke="#1d1d1d" stroke-width="10"/><circle cx="60" cy="60" r="52" fill="none" stroke="${gc}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C * ringPct} ${C}" transform="rotate(-90 60 60)"/><text x="60" y="66" text-anchor="middle" font-size="40" font-weight="900" fill="${gc}" font-family="Pretendard,sans-serif">${G}</text><text x="60" y="88" text-anchor="middle" font-size="11" fill="#aaa">${S.total ?? '-'} / 100</text></svg>
@@ -805,6 +808,8 @@ async function viewResult(id, tid) {
       </div>
     </div>
   </div>
+
+  <section class="panel sec"><h2>사진 보는 법</h2><p class="mute" style="font-size:13px;margin:0">사진 위 숫자는 각 항목의 측정 각도예요. 흰 점선은 수평·수직 기준선이고, 색깔 선이 실제 몸의 선이에요(초록 정상 · 노랑 주의 · 빨강 위험). ▼ 표시는 더 낮은 쪽, ◀ ▶ 는 사진에서 보이는 방향이에요.</p></section>
 
   <section class="panel sec"><h2>부위별 상태</h2><div class="parts">${partsHtml}</div></section>
 
@@ -827,6 +832,10 @@ async function viewResult(id, tid) {
       ${d.hab.length ? `<div class="k">생활 습관</div><ul>${d.hab.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`; }).join('')}</div>` : '<p class="mute">지금 자세를 유지하는 전신 운동을 이어 가세요.</p>'}
   </section>
 
+  <section class="panel sec"><h2>측정 기준표</h2><div style="overflow-x:auto"><table class="cmp"><thead><tr><th>항목</th><th>측정 방법</th><th>정상</th><th>주의</th><th>위험</th><th>이번 결과</th></tr></thead><tbody>
+    ${S.list.map(i => `<tr><td><b>${esc(i.name)}</b><div class="mute" style="font-size:11.5px">${VIEWS[i.view]}</div></td><td style="font-size:12.5px">${esc(i.how || '')}</td><td>${i.t[0]}${i.unit} 미만</td><td>${i.t[0]}~${i.t[1]}${i.unit}</td><td>${i.t[1]}${i.unit} 이상</td><td><b>${fmtV(i)}</b> <span class="tag ${ST[i.st][1]}">${ST[i.st][0]}</span></td></tr>`).join('')}
+    </tbody></table></div><p class="mute" style="font-size:12px;margin:8px 0 0">사진의 관절 위치로 계산한 센터 자체 기준이에요. 일반적인 자세 평가 기준(어깨·골반 수평 차이 1.5° 미만, 귀-어깨 수직 정렬, 무릎 일직선 등)을 바탕으로 정했어요.</p></section>
+
   ${isMember() ? '' : `<section class="panel sec"><h2>트레이너 메모</h2><textarea id="memo" rows="3" placeholder="상담 내용, 통증 부위, 다음 목표 등을 적어 두세요.">${esc(t.memo || '')}</textarea><div class="row noprint" style="justify-content:flex-end;margin-top:8px"><span class="mute" id="ms" style="font-size:12.5px"></span></div></section>`}
   <p class="mute" style="font-size:12px;margin-top:14px">이 결과지는 사진 속 관절 위치로 계산한 운동 지도용 참고 자료이며 의학적 진단이 아닙니다. 통증이 있거나 차이가 크면 전문 의료진과 상담하세요.</p>`;
 
@@ -841,6 +850,8 @@ async function viewResult(id, tid) {
         <div><div class="gauge"><span style="width:${t1 / max * 100}%;background:var(--ok)"></span><span style="width:${(t2 - t1) / max * 100}%;background:var(--warn)"></span><span style="flex:1;background:var(--bad)"></span><em style="left:${a / max * 100}%"></em></div>
         <div class="glab" style="margin-top:4px"><span>정상</span><span>${t1}${i.unit}</span><span>주의</span><span>${t2}${i.unit}</span><span>위험</span></div></div>
         <div style="font-size:13.5px">${esc(i.desc)}</div>
+        <div class="norm"><span><b>정상</b> ${t1}${i.unit} 미만</span><span><b>주의</b> ${t1}~${t2}${i.unit}</span><span><b>위험</b> ${t2}${i.unit} 이상</span></div>
+        <div class="mute" style="font-size:12px">측정: ${esc(i.how || '')}</div>
         ${i.st === 'ok' ? `<div style="font-size:13px;border-top:1px solid #444;padding-top:8px">정상 기준 ${t1}${i.unit} 미만 · 지금 상태를 유지하세요.</div>` : pat ? `<div style="font-size:13px;border-top:1px solid #444;padding-top:8px"><b>몸에 주는 영향</b><div class="mute">${esc(pat.eff)}</div><b style="display:block;margin-top:6px">이 상태가 이어지면 생길 수 있는 문제</b><div class="tg" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:4px">${pat.risk.map(x => `<span class="tag t-bad">${esc(x)}</span>`).join('')}</div></div>` : ''}
       </div>`;
     }).join('');
