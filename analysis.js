@@ -1,9 +1,9 @@
 // 비무브짐 천곡점 체형분석기
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const VIEWS = { front: '정면', side: '옆모습', back: '뒷모습' };
-const VIEW_LR = { front: '', side: '', back: '' };
-const PARTS = { neck: '목·머리', shoulder: '어깨·등', pelvis: '허리·골반', knee: '무릎·다리', foot: '발·발목' };
+const VIEWS = { front: '정면', side: '옆모습', back: '뒷모습', bend: '등굽힘' };
+const VIEW_LR = { front: '', side: '', back: '', bend: '' };
+const PARTS = { neck: '목·머리', shoulder: '어깨·등', spine: '척추', pelvis: '허리·골반', knee: '무릎·다리', foot: '발·발목' };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 function toast(msg, ms = 2600) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); }
@@ -69,7 +69,7 @@ function toPoints(lm, view) {
   }
   return pts;
 }
-const PT_LABEL = { nose: '코', ear: '귀', sh: '어깨', hip: '골반', knee: '무릎', ank: '발목', heel: '뒤꿈치', toe: '발끝' };
+const PT_LABEL = { nose: '코', ear: '귀', sh: '어깨', hip: '골반', knee: '무릎', ank: '발목', heel: '뒤꿈치', toe: '발끝', b: '등 높은 점' };
 const ptLabel = k => PT_LABEL[k.replace(/[LR]$/, '')] || k;
 // 여러 번 인식한 결과를 평균 (이름 붙은 점 기준)
 function avgPts(list) {
@@ -83,13 +83,14 @@ function rotCanvas(src, quarter) { // quarter: 시계방향 90° 횟수
   const q = ((quarter % 4) + 4) % 4; c.width = q % 2 ? H : W; c.height = q % 2 ? W : H;
   const g = c.getContext('2d'); g.translate(c.width / 2, c.height / 2); g.rotate(q * Math.PI / 2); g.drawImage(src, -W / 2, -H / 2); return c;
 }
-async function normalizePhoto(source, maxHi = 1600) {
+async function normalizePhoto(source, maxHi = 1600, auto = true) {
   let url = null, img;
   if (typeof source === 'string') img = await loadImg(source); else { url = URL.createObjectURL(source); img = await loadImg(url); }
   try {
     const s = Math.min(1, maxHi / Math.max(img.naturalWidth, img.naturalHeight));
     let c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    if (!auto) { const k = Math.min(1, 900 / Math.max(c.width, c.height)), st = document.createElement('canvas'); st.width = Math.round(c.width * k); st.height = Math.round(c.height * k); st.getContext('2d').drawImage(c, 0, 0, st.width, st.height); return { hi: c, dataUrl: st.toDataURL('image/jpeg', .82), rotated: 0 }; }
     let pl = null; try { pl = await loadPoser(); } catch { }
     let lm = null, rotated = 0;
     if (pl) {
@@ -183,8 +184,17 @@ const ITEMS = {
   pelvisB: { name: '골반 높이(뒤)', view: 'back', part: 'pelvis', unit: '°', t: [1.5, 3], how: '뒤에서 양쪽 골반 점을 이은 선이 수평선과 이루는 각도' },
   leanB: { name: '상체 좌우 기울기', view: 'back', part: 'pelvis', unit: '°', t: [2, 4], how: '골반 가운데에서 세운 수직선과 골반-어깨 가운데 선 사이의 각도' },
   heelL: { name: '발뒤꿈치 정렬 ◀', view: 'back', part: 'foot', unit: '°', t: [5, 9], how: '종아리 선(무릎-발목)과 뒤꿈치 선(발목-뒤꿈치) 사이의 각도' },
-  heelR: { name: '발뒤꿈치 정렬 ▶', view: 'back', part: 'foot', unit: '°', t: [5, 9], how: '종아리 선(무릎-발목)과 뒤꿈치 선(발목-뒤꿈치) 사이의 각도' }
+  heelR: { name: '발뒤꿈치 정렬 ▶', view: 'back', part: 'foot', unit: '°', t: [5, 9], how: '종아리 선(무릎-발목)과 뒤꿈치 선(발목-뒤꿈치) 사이의 각도' },
+  adams: { name: '등 좌우 높이(등굽힘 검사)', view: 'bend', part: 'spine', unit: '°', t: [5, 7], how: '허리를 앞으로 숙였을 때 등 양쪽 가장 높은 점을 이은 선이 수평선과 이루는 각도. 7° 이상이면 척추측만 확인을 위해 전문의 진료 권장 (스콜리오미터 기준)' }
 };
+// 키(cm)로 사진 속 길이를 cm로 환산: 귀~발목 높이 ≈ 키의 88%
+function cmPerPx(view, p, heightCm) {
+  if (!heightCm) return 0;
+  let dy = 0;
+  if (view === 'side' && p.ear && p.ank) dy = p.ank.y - p.ear.y;
+  else if (p.earL && p.ankL) dy = (p.ankL.y + p.ankR.y) / 2 - (p.earL.y + p.earR.y) / 2;
+  return dy > 10 ? heightCm * 0.88 / dy : 0;
+}
 const deg = r => r * 180 / Math.PI;
 const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const r1 = v => Math.round(v * 10) / 10;
@@ -199,16 +209,17 @@ function kneeDev(h, k, a) {
 // 점 좌표(0~1)를 픽셀로
 const px = (pts, w, h) => Object.fromEntries(Object.entries(pts).map(([k, p]) => [k, { x: p.x * w, y: p.y * h }]));
 
-function computeView(view, ptsN, w, h) {
+function computeView(view, ptsN, w, h, heightCm) {
   const p = px(ptsN, w, h), out = {};
+  const k = cmPerPx(view, p, heightCm), cmTxt = (d, pre = '높이 차이') => k ? ` (${pre} 약 ${r1(Math.abs(d) * k)}cm)` : '';
   // 화살표: 사진 기준 방향 (낮은 쪽, 기운 쪽)
   const AR = d => d > 0 ? '→' : '←';
   if (view === 'front') {
     const lowDir = (a, b) => Math.sign((a.y > b.y ? a.x : b.x) - (a.y > b.y ? b.x : a.x)); // 낮은 끝이 있는 쪽
     let v = tilt(p.shL, p.shR), s = lowDir(p.shL, p.shR);
-    out.shoulder = { v, desc: v < ITEMS.shoulder.t[0] ? '어깨선이 거의 수평입니다.' : `어깨선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.`, pat: 'shoulderDiff', dir: s, line: ['shL', 'shR'] };
+    out.shoulder = { v, desc: v < ITEMS.shoulder.t[0] ? '어깨선이 거의 수평입니다.' : `어깨선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.` + cmTxt(p.shL.y - p.shR.y), pat: 'shoulderDiff', dir: s, line: ['shL', 'shR'], cm: k ? r1(Math.abs(p.shL.y - p.shR.y) * k) : null };
     v = tilt(p.hipL, p.hipR); s = lowDir(p.hipL, p.hipR);
-    out.pelvis = { v, desc: v < ITEMS.pelvis.t[0] ? '골반선이 거의 수평입니다.' : `골반선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.`, pat: 'pelvisDiff', dir: s, line: ['hipL', 'hipR'] };
+    out.pelvis = { v, desc: v < ITEMS.pelvis.t[0] ? '골반선이 거의 수평입니다.' : `골반선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.` + cmTxt(p.hipL.y - p.hipR.y), pat: 'pelvisDiff', dir: s, line: ['hipL', 'hipR'], cm: k ? r1(Math.abs(p.hipL.y - p.hipR.y) * k) : null };
     v = tilt(p.earL, p.earR); s = lowDir(p.earL, p.earR);
     out.head = { v, desc: v < ITEMS.head.t[0] ? '머리가 똑바로 서 있습니다.' : `머리가 ${r1(v)}° ${AR(s)} 방향으로 기울어 있습니다.`, pat: 'headTilt', dir: s, line: ['earL', 'earR'] };
     const sw = Math.abs(p.shL.x - p.shR.x) || 1, ms = mid(p.shL, p.shR), ma = mid(p.ankL, p.ankR);
@@ -224,7 +235,7 @@ function computeView(view, ptsN, w, h) {
   if (view === 'side') {
     const dir = Math.sign(p.toe.x - p.heel.x) || Math.sign(p.nose.x - p.ear.x) || 1; // 앞쪽 방향
     const fa = deg(Math.atan2((p.ear.x - p.sh.x) * dir, p.sh.y - p.ear.y));
-    out.fhead = { v: Math.max(0, fa), desc: fa < ITEMS.fhead.t[0] ? `귀가 어깨 수직선 가까이 있습니다 (${r1(Math.max(0, fa))}°).` : `귀가 어깨 수직선보다 ${r1(fa)}° 앞으로 나와 있습니다. 목·어깨 부담이 커지기 쉬운 자세입니다.`, pat: 'fhead', at: 'sh' };
+    out.fhead = { v: Math.max(0, fa), desc: fa < ITEMS.fhead.t[0] ? `귀가 어깨 수직선 가까이 있습니다 (${r1(Math.max(0, fa))}°).` : `귀가 어깨 수직선보다 ${r1(fa)}° 앞으로 나와 있습니다${k ? ` (약 ${r1(Math.abs(p.ear.x - p.sh.x) * k)}cm)` : ''}. 목·어깨 부담이 커지기 쉬운 자세입니다.`, pat: 'fhead', at: 'sh' };
     const tr = (p.sh.x - p.hip.x) * dir / ((p.hip.y - p.sh.y) || 1) * 100;
     out.trunk = { v: tr, desc: Math.abs(tr) < ITEMS.trunk.t[0] ? '상체가 골반 위에 잘 쌓여 있습니다.' : tr < 0 ? '상체가 골반보다 뒤로 젖혀져 있습니다.' : '상체가 골반보다 앞으로 숙여져 있습니다.', pat: tr < 0 ? 'trunkBack' : 'trunkFwd' };
     const pf = (p.hip.x - p.ank.x) * dir / ((p.ank.y - p.hip.y) || 1) * 100;
@@ -237,9 +248,9 @@ function computeView(view, ptsN, w, h) {
   if (view === 'back') {
     const lowDir = (a, b) => Math.sign((a.y > b.y ? a.x : b.x) - (a.y > b.y ? b.x : a.x));
     let v = tilt(p.shL, p.shR), s = lowDir(p.shL, p.shR);
-    out.scapB = { v, desc: v < ITEMS.scapB.t[0] ? '어깨선이 거의 수평입니다.' : `어깨선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.`, pat: 'shoulderDiff', dir: s, line: ['shL', 'shR'] };
+    out.scapB = { v, desc: v < ITEMS.scapB.t[0] ? '어깨선이 거의 수평입니다.' : `어깨선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.` + cmTxt(p.shL.y - p.shR.y), pat: 'shoulderDiff', dir: s, line: ['shL', 'shR'], cm: k ? r1(Math.abs(p.shL.y - p.shR.y) * k) : null };
     v = tilt(p.hipL, p.hipR); s = lowDir(p.hipL, p.hipR);
-    out.pelvisB = { v, desc: v < ITEMS.pelvisB.t[0] ? '골반선이 거의 수평입니다.' : `골반선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.`, pat: 'pelvisDiff', dir: s, line: ['hipL', 'hipR'] };
+    out.pelvisB = { v, desc: v < ITEMS.pelvisB.t[0] ? '골반선이 거의 수평입니다.' : `골반선이 수평에서 ${r1(v)}° 기울어 ${AR(s)} 방향이 낮습니다.` + cmTxt(p.hipL.y - p.hipR.y), pat: 'pelvisDiff', dir: s, line: ['hipL', 'hipR'], cm: k ? r1(Math.abs(p.hipL.y - p.hipR.y) * k) : null };
     const ms = mid(p.shL, p.shR), mh = mid(p.hipL, p.hipR);
     const la = deg(Math.atan2(ms.x - mh.x, mh.y - ms.y)); s = Math.sign(la) || 1;
     out.leanB = { v: Math.abs(la), desc: Math.abs(la) < ITEMS.leanB.t[0] ? '상체가 골반 위에 곧게 서 있습니다.' : `상체가 수직에서 ${r1(Math.abs(la))}° ${AR(s)} 방향으로 기울어 있습니다.`, pat: 'shift', dir: s };
@@ -255,6 +266,10 @@ function computeView(view, ptsN, w, h) {
       const inward = (hl.x - lineX) * toMid < 0;
       out['heel' + S] = { v: ang, desc: ang < ITEMS.heelL.t[0] ? `뒤꿈치가 종아리와 거의 일직선입니다 (${r1(ang)}°).` : `뒤꿈치가 종아리 선에서 ${r1(ang)}° 꺾여 ${inward ? '안쪽으로 무너지는 경향' : '바깥으로 기우는 경향'}이 있습니다.`, pat: inward ? 'heelIn' : 'heelOut', side: S, at: 'ank' + S };
     }
+  }
+  if (view === 'bend' && p.bL && p.bR) {
+    const v = tilt(p.bL, p.bR), s = Math.sign((p.bL.y > p.bR.y ? p.bL.x : p.bR.x) - (p.bL.y > p.bR.y ? p.bR.x : p.bL.x));
+    out.adams = { v, desc: v < ITEMS.adams.t[0] ? `등 양쪽 높이가 거의 같습니다 (${r1(v)}°).` : `등 한쪽이 ${r1(v)}° 더 솟아 있고 ${AR(s)} 방향이 낮습니다.${v >= ITEMS.adams.t[1] ? ' 척추측만 확인을 위해 정형외과 X-ray 검사를 권합니다.' : ' 정기적으로 다시 재 보세요.'}`, pat: 'scolio', dir: s, line: ['bL', 'bR'] };
   }
   return out;
 }
@@ -280,7 +295,7 @@ function summarize(test) {
   const list = [];
   for (const v of Object.keys(VIEWS)) {
     const d = test.views[v]; if (!d) continue;
-    const r = computeView(v, d.pts, d.w, d.h);
+    const r = computeView(v, d.pts, d.w, d.h, test.height);
     for (const [k, o] of Object.entries(r)) list.push({ key: k, ...ITEMS[k], ...o, st: status(k, o.v), score: itemScore(k, o.v) });
   }
   const total = strictScore(list);
@@ -312,6 +327,7 @@ const PAT = {
   trunkFwd: { t: '상체가 앞으로 숙여진 자세', tight: ['대흉근', '복직근'], weak: ['척추기립근', '중·하부 승모근'], eff: '등이 굽고 어깨가 말리기 쉽습니다.', risk: ['등 통증', '라운드숄더', '호흡이 얕아짐'], rel: ['가슴 스트레칭', '폼롤러 흉추 신전'], str: ['백 익스텐션 12회 × 3세트', '페이스 풀 15회 × 3세트'], hab: ['앉을 때 등받이에 등 붙이기'] },
   pelvisFwd: { t: '골반이 앞으로 밀린 자세', tight: ['햄스트링'], weak: ['대둔근', '복부 코어'], eff: '골반이 발보다 앞으로 나가며 허리 아래쪽과 고관절 앞에 부담이 갑니다.', risk: ['허리 통증', '고관절 앞쪽 불편', '무릎 과신전 경향'], rel: ['햄스트링 스트레칭'], str: ['힙 브릿지 15회 × 3세트', '플랭크 30~45초 × 3세트'], hab: ['골반을 내밀고 기대어 서지 않기'] },
   pelvisBack: { t: '골반이 뒤로 빠진 자세', tight: ['고관절 굴곡근'], weak: ['대둔근', '복부 코어'], eff: '엉덩이가 뒤로 빠지며 허리가 과하게 꺾일 수 있습니다.', risk: ['허리 통증', '골반 앞 기울기 경향'], rel: ['고관절 앞 스트레칭(런지 자세)'], str: ['힙 브릿지 15회 × 3세트', '데드버그 10회 × 3세트'], hab: ['엉덩이를 살짝 조이고 서기'] },
+  scolio: { t: '등 좌우 높이 차이(척추측만 의심)', tight: ['솟은 쪽 척추기립근', '요방형근'], weak: ['반대쪽 척추기립근', '복사근'], eff: '척추가 옆으로 휘거나 돌아가 있으면 등 한쪽 근육만 계속 긴장합니다.', risk: ['척추측만증 가능성', '등·허리 통증', '어깨·골반 높이 차이 악화'], rel: ['솟은 쪽 옆구리 스트레칭 30초'], str: ['버드독 좌우 10회 × 3세트', '사이드 플랭크(약한 쪽 더) 30초 × 3세트', '데드버그 10회 × 3세트'], hab: ['7° 이상이면 정형외과 X-ray(척추 전장) 확인', '한쪽으로만 가방 메기·다리 꼬기 줄이기'] },
   lean: { t: '몸 전체가 앞뒤로 기운 자세', tight: [], weak: ['복부 코어'], eff: '균형을 잡느라 종아리와 허리가 계속 긴장합니다.', risk: ['종아리 피로', '허리 피로', '균형 저하'], rel: [], str: ['플랭크 30~45초 × 3세트'], hab: ['벽에 기대 바르게 서기 1분 × 3회'] }
 };
 
@@ -337,6 +353,7 @@ function muscleMarks(patterns) {
 const BONES = {
   front: [['earL', 'earR'], ['shL', 'shR'], ['shL', 'hipL'], ['shR', 'hipR'], ['hipL', 'hipR'], ['hipL', 'kneeL'], ['kneeL', 'ankL'], ['hipR', 'kneeR'], ['kneeR', 'ankR']],
   side: [['ear', 'sh'], ['sh', 'hip'], ['hip', 'knee'], ['knee', 'ank'], ['ank', 'heel'], ['heel', 'toe'], ['ank', 'toe']],
+  bend: [['bL', 'bR']],
   back: [['shL', 'shR'], ['shL', 'hipL'], ['shR', 'hipR'], ['hipL', 'hipR'], ['hipL', 'kneeL'], ['kneeL', 'ankL'], ['hipR', 'kneeR'], ['kneeR', 'ankR'], ['ankL', 'heelL'], ['ankR', 'heelR']]
 };
 function drawPose(cv, img, view, pts, opt = {}) {
@@ -346,12 +363,30 @@ function drawPose(cv, img, view, pts, opt = {}) {
   if (!pts) return;
   const P = k => ({ x: pts[k].x * W, y: pts[k].y * H });
   const lw = Math.max(2, W / 260), COL = { ok: '#4cc38a', warn: '#f2b632', bad: '#ef5b5b' };
-  const res = opt.res || computeView(view, pts, W, H);
+  const res = opt.res || computeView(view, pts, W, H, opt.height);
   const stc = k => COL[status(k, res[k].v)];
   // 기준 수직선
-  const base = view === 'side' ? P('ank') : mid(P('ankL'), P('ankR'));
+  const base = view === 'side' ? P('ank') : view === 'bend' ? mid(P('bL'), P('bR')) : mid(P('ankL'), P('ankR'));
   c.setLineDash([lw * 4, lw * 3]); c.strokeStyle = '#4fd1ffaa'; c.lineWidth = lw;
   c.beginPath(); c.moveTo(base.x, 0); c.lineTo(base.x, H); c.stroke(); c.setLineDash([]);
+  // 바른 자세 기준 위치(흰 빈 원)와 실제 위치 비교
+  if (!opt.edit && view !== 'bend') {
+    const k = cmPerPx(view, Object.fromEntries(Object.keys(pts).map(q => [q, P(q)])), opt.height);
+    const ghost = (ix, iy, ax, ay, label) => {
+      c.setLineDash([lw * 2, lw * 2]); c.strokeStyle = '#ffffffcc'; c.lineWidth = lw * .8;
+      c.beginPath(); c.arc(ix, iy, Math.max(5, W / 90), 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+      if (Math.hypot(ax - ix, ay - iy) > W / 80) { c.strokeStyle = '#ffffff99'; c.beginPath(); c.moveTo(ix, iy); c.lineTo(ax, ay); c.stroke(); if (label) { c.font = `700 ${Math.max(11, Math.round(W / 32))}px Pretendard,sans-serif`; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 3; c.textAlign = 'center'; c.strokeText(label, (ix + ax) / 2, iy - W / 60); c.fillText(label, (ix + ax) / 2, iy - W / 60); c.textAlign = 'left'; } }
+    };
+    if (view === 'side') {
+      for (const q of ['ear', 'sh', 'hip', 'knee']) if (pts[q]) { const A = P(q), d = A.x - base.x; ghost(base.x, A.y, A.x, A.y, k && Math.abs(d * k) >= 1 ? `${r1(Math.abs(d * k))}cm` : ''); }
+    } else {
+      const sgnL = view === 'front' ? 1 : -1;
+      for (const q of ['ear', 'sh', 'hip', 'knee']) if (pts[q + 'L'] && pts[q + 'R']) {
+        const A = P(q + 'L'), B = P(q + 'R'), y = (A.y + B.y) / 2, half = Math.abs(A.x - B.x) / 2;
+        ghost(base.x + sgnL * half, y, A.x, A.y); ghost(base.x - sgnL * half, y, B.x, B.y);
+      }
+    }
+  }
   // 뼈대
   c.strokeStyle = '#ffd23fcc'; c.lineWidth = lw * 1.2; c.lineCap = 'round';
   for (const [a, b] of BONES[view]) { if (!pts[a] || !pts[b]) continue; const A = P(a), B = P(b); c.beginPath(); c.moveTo(A.x, A.y); c.lineTo(B.x, B.y); c.stroke(); }

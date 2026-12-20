@@ -1,9 +1,10 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { detectPose, normalizePhoto, $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=16';
+import { detectPose, normalizePhoto, $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=17';
+import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=17';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=16';
-import { HERO_SVG } from './hero.js?v=16';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=16';
+import { firebaseConfig } from './firebase-config.js?v=17';
+import { HERO_SVG } from './hero.js?v=17';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=17';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -39,7 +40,7 @@ async function loadMember(id) {
   try {
     const s = await F.getDoc(D('members', id)); if (!s.exists()) return null;
     const ts = await F.getDocs(F.collection(db, 'members', id, 'tests'));
-    const tests = ts.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.date.localeCompare(b.date) || (a.created || 0) - (b.created || 0));
+    const tests = ts.docs.map(d => ({ height: s.data().height, ...d.data(), id: d.id })).sort((a, b) => a.date.localeCompare(b.date) || (a.created || 0) - (b.created || 0));
     return { ...s.data(), id, tests };
   } catch (e) { console.error(e); toast('회원 정보를 볼 권한이 없거나 연결이 끊겼어요.'); return null; }
 }
@@ -684,11 +685,19 @@ async function viewCapture(id) {
     <div id="ai" class="mute" style="font-size:13px;margin-bottom:10px">AI 자세 인식 준비 중…</div>
     <div class="slots">${Object.entries(VIEWS).map(([v, n]) => `
       <div class="slot" data-v="${v}">
-        <div class="row" style="justify-content:space-between"><b>${n}</b><span class="mute" style="font-size:12px">${v === 'side' ? '회원 오른쪽 옆에서' : v === 'front' ? '정면에서' : '뒤에서'}</span></div>
+        <div class="row" style="justify-content:space-between"><b>${n}</b><span class="mute" style="font-size:12px">${v === 'side' ? '옆에서 (발끝이 보이게)' : v === 'front' ? '정면에서' : v === 'bend' ? '선택 · 허리 숙인 채 뒤에서' : '뒤에서'}</span></div>
         <div class="cv"><div class="ph">사진을 올려 주세요</div></div>
         <div class="row"><label class="btnlike" style="flex:1"><input type="file" accept="image/*" hidden><span class="pseudo">사진 올리기</span></label><button class="sm cam">카메라</button><button class="sm ghost redo" disabled>다시 인식</button></div>
         <div class="mini"></div>
       </div>`).join('')}</div>
+    <div class="dynbox"><div class="row" style="justify-content:space-between"><b>동작 분석 <span class="mute" style="font-weight:400;font-size:12.5px">선택 · 영상</span></b><span class="mute" style="font-size:12px">휴대폰을 세워 고정하고 전신이 다 나오게 찍어 주세요</span></div>
+      <div class="dyn-slots">
+        <div class="dyn-slot" data-k="ohs"><b>오버헤드 스쿼트 5회</b><span class="mute" style="font-size:12.5px">팔을 머리 위로 쭉 뻗고 발은 골반 너비, 편하게 5번 앉았다 일어나기 (10~20초)</span>
+          <div class="row ohsv"><span class="mute" style="font-size:13px">찍는 방향</span><label><input type="radio" name="ohsv" value="front" checked>정면</label><label><input type="radio" name="ohsv" value="side">옆</label></div>
+          <label class="btnlike"><input type="file" accept="video/*" hidden><span class="pseudo">영상 촬영·올리기</span></label><div class="dyn-st mute" style="font-size:12.5px"></div></div>
+        <div class="dyn-slot" data-k="sls"><b>한발서기 10초 (좌우)</b><span class="mute" style="font-size:12.5px">정면에서, 손은 허리에. 한 발 들고 10초 버티고 → 내려놓고 → 반대 발 10초. 한 영상에 이어서 찍어요 (25~30초)</span>
+          <label class="btnlike"><input type="file" accept="video/*" hidden><span class="pseudo">영상 촬영·올리기</span></label><div class="dyn-st mute" style="font-size:12.5px"></div></div>
+      </div></div>
     <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="ghost" id="cancel">취소</button><button class="pri" id="save" disabled>분석 완료 · 결과지 보기</button></div>
   </section>`;
   // 업로드 버튼 스타일
@@ -696,20 +705,35 @@ async function viewCapture(id) {
   const ai = $('#ai');
   loadPoser(p => ai.textContent = `AI 자세 인식 준비 중… ${p}%`).then(() => ai.textContent = 'AI 자세 인식 준비 완료').catch(() => ai.innerHTML = '<span style="color:var(--bad)">AI 모델을 불러오지 못했어요. 인터넷 연결을 확인해 주세요. 점을 직접 찍어서 분석할 수는 있어요.</span>');
   $('#cancel').onclick = () => go({ name: m.tests.length ? 'member' : 'home', id });
-  const refreshSave = () => { $('#save').disabled = !Object.keys(draft.views).length; };
+  const refreshSave = () => { $('#save').disabled = !Object.keys(draft.views).length && !draft.dyn; };
+  for (const ds of app.querySelectorAll('.dyn-slot')) {
+    const k = ds.dataset.k, st = ds.querySelector('.dyn-st'), inp = ds.querySelector('input[type=file]');
+    inp.onchange = async e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      inp.disabled = true; st.style.color = ''; st.textContent = '영상 분석 중… 0%';
+      const prog = p => st.textContent = `영상 분석 중… ${p}%`;
+      try {
+        const r = k === 'ohs' ? await analyzeOHS(f, ds.querySelector('input[name=ohsv]:checked').value, prog) : await analyzeSLS(f, prog);
+        draft.dyn = { ...(draft.dyn || {}), [k]: r };
+        st.innerHTML = k === 'ohs' ? `<b style="color:var(--ok)">완료</b> · ${r.reps}회 인식` : `<b style="color:var(--ok)">완료</b> · ${Object.values(r.sides).map(x => x.arrow + ' ' + x.m.slsTime + '초').join(' / ')}`;
+      } catch (err) { console.error(err); st.style.color = 'var(--bad)'; st.textContent = (err.message && /[가-힣]/.test(err.message) ? err.message : '영상을 분석하지 못했어요') + '. 전신이 나오게 다시 찍어 주세요.'; }
+      inp.disabled = false; refreshSave();
+    };
+  }
 
   for (const slot of app.querySelectorAll('.slot')) {
     const v = slot.dataset.v, box = slot.querySelector('.cv'), mini = slot.querySelector('.mini');
     let img = null, hi = null, cv = null, drag = null, check = [];
     const updMini = () => {
       const d = draft.views[v]; if (!d) { mini.innerHTML = ''; return; }
-      const r = computeView(v, d.pts, d.w, d.h);
+      const r = computeView(v, d.pts, d.w, d.h, m.height);
       mini.innerHTML = (check.length ? `<div style="color:#ff6b6b;font-weight:700">빨간 점 ${check.length}개는 위치를 확인해 주세요</div>` : '') + Object.entries(r).map(([k, o]) => { const st = status(k, o.v); return `<div><span>${ITEMS[k].name}</span><span><b>${fmtV({ ...ITEMS[k], v: o.v })}</b> <span class="mute" style="font-size:11px">정상 ${ITEMS[k].t[0]}${ITEMS[k].unit} 미만</span> <span class="tag ${ST[st][1]}">${ST[st][0]}</span></span></div>`; }).join('');
     };
-    const redraw = (active) => { if (img && cv) drawPose(cv, img, v, draft.views[v]?.pts, { edit: true, angles: true, active, check }); };
+    const redraw = (active) => { if (img && cv) drawPose(cv, img, v, draft.views[v]?.pts, { edit: true, angles: true, active, check, height: m.height }); };
     const detect = async () => {
       slot.querySelector('.redo').disabled = false;
       let pts = null; check = [];
+      if (v === 'bend') { draft.views[v] = { img: img.src, w: img.naturalWidth, h: img.naturalHeight, pts: defaultPts(v) }; toast('등굽힘: 두 점을 등 양쪽에서 가장 높이 솟은 곳에 맞춰 주세요.', 5000); redraw(); updMini(); refreshSave(); return; }
       try {
         const r = await detectPose(hi || img, v);
         if (r) { pts = r.pts; check = r.check; if (r.lowVis < 0.5) toast(`${VIEWS[v]}: 가려진 관절이 있어요. 빨간 점과 발·발목 위치를 확인해 주세요.`, 4500); }
@@ -720,7 +744,7 @@ async function viewCapture(id) {
     };
     const setImage = async (source) => {
       box.innerHTML = '<div class="ph">사진 바로 세우는 중…</div>';
-      let n; try { n = await normalizePhoto(source); } catch (e) { console.error(e); box.innerHTML = '<div class="ph">사진을 읽지 못했어요</div>'; return; }
+      let n; try { n = await normalizePhoto(source, 1600, v !== 'bend'); } catch (e) { console.error(e); box.innerHTML = '<div class="ph">사진을 읽지 못했어요</div>'; return; }
       hi = n.hi; img = await loadImg(n.dataUrl);
       if (n.rotated) toast(`${VIEWS[v]}: 사진을 바로 세웠어요.`);
       box.innerHTML = ''; cv = document.createElement('canvas'); box.append(cv);
@@ -741,7 +765,7 @@ async function viewCapture(id) {
     slot.querySelector('.cam').onclick = () => camera(async d => setImage(d));
   }
   $('#save').onclick = async () => {
-    const t = { id: uid(), date: $('#dt').value || today(), views: draft.views, memo: '' };
+    const t = { id: uid(), date: $('#dt').value || today(), views: draft.views, memo: '', height: m.height }; if (draft.dyn) t.dyn = draft.dyn;
     if (JSON.stringify(t).length > 950000) { toast('사진 용량이 너무 커요. 사진을 다시 올려 주세요.', 4000); return; }
     $('#save').disabled = true; $('#save').textContent = '저장 중…';
     try { await addTest(m, t); } catch (e) { console.error(e); toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.', 4000); $('#save').disabled = false; $('#save').textContent = '분석 완료 · 결과지 보기'; return; }
@@ -749,6 +773,7 @@ async function viewCapture(id) {
   };
 }
 function defaultPts(v) {
+  if (v === 'bend') return { bL: { x: .38, y: .45 }, bR: { x: .62, y: .45 } };
   if (v === 'side') return { nose: { x: .55, y: .1 }, ear: { x: .5, y: .1 }, sh: { x: .5, y: .22 }, hip: { x: .5, y: .5 }, knee: { x: .5, y: .72 }, ank: { x: .5, y: .92 }, heel: { x: .46, y: .95 }, toe: { x: .6, y: .95 } };
   const L = v === 'front' ? .58 : .42, R = v === 'front' ? .42 : .58, f = (x, y) => ({ x, y });
   const p = { earL: f(L - .05 * Math.sign(L - .5) * -1, .1), earR: f(R, .1), shL: f(L + (L - .5) * .6, .22), shR: f(R + (R - .5) * .6, .22), hipL: f(L, .5), hipR: f(R, .5), kneeL: f(L, .72), kneeR: f(R, .72), ankL: f(L, .92), ankR: f(R, .92) };
@@ -770,6 +795,42 @@ async function camera(onShot) {
   d.querySelector('#t5').onclick = () => { let n = 5; const cd = d.querySelector('#cd'); const it = setInterval(() => { cd.textContent = `${n}초 뒤 촬영`; if (n-- <= 0) { clearInterval(it); shot(); } }, 1000); };
 }
 
+/* ---------------- 결과 이미지 (카톡·SNS 공유용) ---------------- */
+async function shareResult(m, t, S, P) {
+  toast('이미지를 만드는 중…');
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, '#2a1d15'); grd.addColorStop(.35, '#1d1d1d'); grd.addColorStop(1, '#151515'); g.fillStyle = grd; g.fillRect(0, 0, W, H);
+  const F = (w, s) => `${w} ${s}px Pretendard,"Apple SD Gothic Neo",sans-serif`;
+  try { const lg = await loadImg('img/logo-hex.png'); g.drawImage(lg, 60, 50, 110, 110 * lg.height / lg.width); } catch { }
+  g.fillStyle = '#f26a2e'; g.font = F(800, 30); g.fillText('BE:MOVE GYM 체형분석 결과', 200, 92);
+  g.fillStyle = '#fff'; g.font = F(900, 64); g.fillText(`${m.name} 님`, 200, 170);
+  g.fillStyle = '#aaa'; g.font = F(500, 28); g.fillText(`${fmtD(t.date)} 촬영 · ${memberLine(m)}`, 200, 214);
+  // 등급 링
+  const col = { A: '#4cc38a', B: '#9bd35a', C: '#f2b632', D: '#ef5b5b' }[S.grade] || '#aaa', cx = W - 150, cy = 140;
+  g.lineWidth = 18; g.strokeStyle = '#2f2f2f'; g.beginPath(); g.arc(cx, cy, 82, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = col; g.lineCap = 'round'; g.beginPath(); g.arc(cx, cy, 82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (S.total || 0) / 100); g.stroke();
+  g.fillStyle = col; g.font = F(900, 80); g.textAlign = 'center'; g.fillText(S.grade, cx, cy + 22); g.fillStyle = '#ccc'; g.font = F(600, 24); g.fillText(`${S.total}점${P ? ` (${S.total - P.total >= 0 ? '+' : ''}${S.total - P.total})` : ''}`, cx, cy + 58); g.textAlign = 'left';
+  // 사진 3장
+  const vs = ['front', 'side', 'back'].filter(v => t.views[v]), pw = (W - 120 - (vs.length - 1) * 20) / Math.max(1, vs.length), ph = pw * 4 / 3, py = 270;
+  for (let i = 0; i < vs.length; i++) {
+    const v = vs[i], d = t.views[v], img = await loadImg(d.img), oc = document.createElement('canvas'); drawPose(oc, img, v, d.pts, { height: t.height });
+    const x = 60 + i * (pw + 20), s = Math.min(pw / oc.width, ph / oc.height), dw = oc.width * s, dh = oc.height * s;
+    g.fillStyle = '#000'; g.fillRect(x, py, pw, ph); g.drawImage(oc, x + (pw - dw) / 2, py + (ph - dh) / 2, dw, dh);
+    g.fillStyle = '#000000b0'; g.fillRect(x, py + ph - 44, pw, 44); g.fillStyle = '#fff'; g.font = F(700, 24); g.fillText(`${VIEWS[v]}  ${S.byView[v] ?? '-'}점`, x + 14, py + ph - 14);
+  }
+  // 우선 관리 항목
+  let y = py + ph + 60; g.fillStyle = '#fff'; g.font = F(800, 34); g.fillText('우선 관리 항목', 60, y); y += 20;
+  const items = S.prio.length ? S.prio : [];
+  for (const i of items) { y += 56; g.fillStyle = '#2a2a2a'; g.fillRect(60, y - 38, W - 120, 48); g.fillStyle = ST[i.st][2].startsWith('var') ? (i.st === 'bad' ? '#ef5b5b' : '#f2b632') : ST[i.st][2]; g.fillRect(60, y - 38, 8, 48); g.fillStyle = '#fff'; g.font = F(700, 28); g.fillText(i.name, 84, y - 4); g.textAlign = 'right'; g.fillText(`${fmtV(i)}  ${ST[i.st][0]}`, W - 80, y - 4); g.textAlign = 'left'; }
+  if (!items.length) { y += 56; g.fillStyle = '#4cc38a'; g.font = F(700, 30); g.fillText('모든 항목이 정상 범위예요!', 60, y); }
+  g.fillStyle = '#888'; g.font = F(500, 22); g.fillText('사진 속 관절 위치로 계산한 운동 지도용 참고 자료이며 의학적 진단이 아닙니다.', 60, H - 50);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .9)), name = `체형분석_${m.name}_${t.date}.jpg`;
+  const file = new File([blob], name, { type: 'image/jpeg' });
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `${m.name} 님 체형분석 결과` }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const u = URL.createObjectURL(blob), aEl = document.createElement('a'); aEl.href = u; aEl.download = name; document.body.append(aEl); aEl.click(); aEl.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
+  toast('결과 이미지를 저장했어요.');
+}
+
 /* ---------------- 화면: 결과지 ---------------- */
 async function viewResult(id, tid) {
   const m = await loadMember(id); const ti = m?.tests.findIndex(t => t.id === tid); if (!m || ti < 0) return go({ name: 'home' });
@@ -789,11 +850,11 @@ async function viewResult(id, tid) {
   app.innerHTML = `
   <div class="noprint row" style="justify-content:space-between;margin-bottom:12px">
     <button class="ghost sm" id="back">‹ ${isMember() ? '내 기록 목록' : esc(m.name) + ' 님 이력'}</button>
-    <div class="row">${isMember() ? '' : '<button class="sm" id="edit">사진·점 다시 보기</button>'}<button class="sm" id="prt">인쇄 / PDF</button>${isMember() ? '' : '<button class="pri sm" id="re">재검사</button>'}</div>
+    <div class="row">${isMember() ? '' : '<button class="sm" id="edit">사진·점 다시 보기</button>'}<button class="sm" id="shr">이미지 저장·공유</button><button class="sm" id="prt">인쇄 / PDF</button>${isMember() ? '' : '<button class="pri sm" id="re">재검사</button>'}</div>
   </div>
   <div class="rhead"><div><div class="eyebrow">BE:MOVE GYM 체형분석 결과지</div><h2 style="margin:2px 0 0;font-size:26px">${esc(m.name)} 님</h2></div><div class="mute" style="font-size:13px">촬영일 ${esc(fmtD(t.date))}${t.created ? ' · 분석 ' + esc(fmtDT(t.created)) : ''} · ${esc(memberLine(m))}</div></div>
   <div class="rtop">
-    <div class="photos">${Object.entries(VIEWS).map(([v, n]) => `<div class="photo"><div class="cap"><span>${n}</span><span></span></div>${t.views[v] ? `<canvas data-v="${v}"></canvas>` : '<div class="mute" style="aspect-ratio:3/4;display:grid;place-items:center;font-size:13px">사진 없음</div>'}<div class="foot"><b>${n}</b>${S.byView[v] != null ? `<span class="row" style="gap:8px"><span class="mute" style="font-size:13px">${S.byView[v]}점</span><span class="gbadge g${grade(S.byView[v])}">${grade(S.byView[v])}</span></span>` : ''}</div></div>`).join('')}</div>
+    <div class="photos" style="grid-template-columns:repeat(${t.views.bend ? 4 : 3},minmax(0,1fr))">${Object.entries(VIEWS).filter(([v]) => v !== 'bend' || t.views.bend).map(([v, n]) => `<div class="photo"><div class="cap"><span>${n}</span><span></span></div>${t.views[v] ? `<canvas data-v="${v}"></canvas>` : '<div class="mute" style="aspect-ratio:3/4;display:grid;place-items:center;font-size:13px">사진 없음</div>'}<div class="foot"><b>${n}</b>${S.byView[v] != null ? `<span class="row" style="gap:8px"><span class="mute" style="font-size:13px">${S.byView[v]}점</span><span class="gbadge g${grade(S.byView[v])}">${grade(S.byView[v])}</span></span>` : ''}</div></div>`).join('')}</div>
     <div class="side">
       <div class="panel ring"><b>종합 자세 등급</b>
         <svg viewBox="0 0 120 120" width="150" style="margin:8px 0"><circle cx="60" cy="60" r="52" fill="none" stroke="#1d1d1d" stroke-width="10"/><circle cx="60" cy="60" r="52" fill="none" stroke="${gc}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C * ringPct} ${C}" transform="rotate(-90 60 60)"/><text x="60" y="66" text-anchor="middle" font-size="40" font-weight="900" fill="${gc}" font-family="Pretendard,sans-serif">${G}</text><text x="60" y="88" text-anchor="middle" font-size="11" fill="#aaa">${S.total ?? '-'} / 100</text></svg>
@@ -813,8 +874,14 @@ async function viewResult(id, tid) {
 
   <section class="panel sec"><h2>부위별 상태</h2><div class="parts">${partsHtml}</div></section>
 
-  <section class="panel sec"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0">항목별 자세 분석</h2><div class="tabs noprint" id="tabs"><button class="on" data-f="all">전체</button>${Object.entries(VIEWS).map(([v, n]) => `<button data-f="${v}">${n}</button>`).join('')}</div></div>
+  <section class="panel sec"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0">항목별 자세 분석</h2><div class="tabs noprint" id="tabs"><button class="on" data-f="all">전체</button>${Object.entries(VIEWS).filter(([v]) => v !== 'bend' || t.views.bend).map(([v, n]) => `<button data-f="${v}">${n}</button>`).join('')}</div></div>
     <div class="items" id="items"></div></section>
+
+  ${t.dyn ? `<section class="panel sec"><h2>동작 분석</h2><p class="mute" style="font-size:13px;margin:0 0 12px">영상의 매 장면에서 관절 위치를 찾아 움직이는 동안의 정렬을 측정했어요. ◀ ▶ 는 사진에서 보이는 방향이에요.</p>${dynHtml(t.dyn)}</section>` : ''}
+
+  ${P ? `<section class="panel sec"><h2>전·후 사진 비교 <span class="mute" style="font-size:13px">${esc(fmtD(prevT.date))} → ${esc(fmtD(t.date))}</span></h2>
+    <div class="ba">${Object.entries(VIEWS).filter(([v]) => t.views[v] && prevT.views[v]).map(([v, n]) => `<div class="ba-row"><b>${n}</b><div class="ba-pair"><figure><canvas data-ba="prev" data-v="${v}"></canvas><figcaption>${esc(fmtD(prevT.date))} · ${P.byView[v] ?? '-'}점</figcaption></figure><span class="ba-arrow">→</span><figure><canvas data-ba="cur" data-v="${v}"></canvas><figcaption>${esc(fmtD(t.date))} · <b>${S.byView[v] ?? '-'}점</b></figcaption></figure></div></div>`).join('')}</div>
+    <div class="ba-sum">${(() => { const better = S.list.filter(i => { const o = P.list.find(x => x.key === i.key); return o && Math.abs(i.v) < Math.abs(o.v) - 0.3; }), worse = S.list.filter(i => { const o = P.list.find(x => x.key === i.key); return o && Math.abs(i.v) > Math.abs(o.v) + 0.3; }); return `<span class="tag t-ok">좋아진 항목 ${better.length}개</span> <span class="tag t-bad">나빠진 항목 ${worse.length}개</span> <span class="mute" style="font-size:13px">종합 ${P.total}점 → <b>${S.total}점</b> · 등급 ${P.grade} → <b>${S.grade}</b></span>`; })()}</div></section>` : ''}
 
   ${P ? `<section class="panel sec"><h2>지난 검사와 비교 <span class="mute" style="font-size:13px">${esc(prevT.date)} → ${esc(t.date)}</span></h2><div style="overflow-x:auto"><table class="cmp"><thead><tr><th>항목</th><th>지난 검사</th><th>이번 검사</th><th>변화</th></tr></thead><tbody>
     ${S.list.map(i => { const o = P.list.find(x => x.key === i.key); if (!o) return ''; const d = Math.abs(i.v) - Math.abs(o.v); const better = d < -0.05, worse = d > 0.05; return `<tr><td>${esc(i.name)}</td><td>${fmtV(o)} <span class="tag ${ST[o.st][1]}">${ST[o.st][0]}</span></td><td>${fmtV(i)} <span class="tag ${ST[i.st][1]}">${ST[i.st][0]}</span></td><td class="${better ? 'up' : worse ? 'down' : ''}">${better ? '좋아짐' : worse ? '나빠짐' : '비슷함'}</td></tr>`; }).join('')}</tbody></table></div></section>` : ''}
@@ -840,7 +907,10 @@ async function viewResult(id, tid) {
   <p class="mute" style="font-size:12px;margin-top:14px">이 결과지는 사진 속 관절 위치로 계산한 운동 지도용 참고 자료이며 의학적 진단이 아닙니다. 통증이 있거나 차이가 크면 전문 의료진과 상담하세요.</p>`;
 
   // 사진
-  for (const c of app.querySelectorAll('.photo canvas')) { const v = c.dataset.v, d = t.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts)); }
+  for (const c of app.querySelectorAll('.photo canvas')) { const v = c.dataset.v, d = t.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { height: t.height })); }
+  // 전·후 비교 사진
+  for (const c of app.querySelectorAll('canvas[data-ba]')) { const tt = c.dataset.ba === 'prev' ? prevT : t, v = c.dataset.v, d = tt.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { height: tt.height })); }
+  $('#shr').onclick = () => shareResult(m, t, S, P);
   // 항목 카드
   const drawItems = f => {
     $('#items').innerHTML = S.list.filter(i => f === 'all' || i.view === f).map(i => {
