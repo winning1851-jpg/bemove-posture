@@ -1066,13 +1066,42 @@ async function linkLogin(info) {
   booting = true; linkInfo = { name: info.name, ph: info.ph };
   await auth.authStateReady();
   const u = auth.currentUser;
-  if (u && memberPhoneOf(u) === info.ph) { booting = false; if (me?.uid !== u.uid) await onUser(u); return; }
+  linkInfo.appPin = info.pin || '';
+  if (u && memberPhoneOf(u) === info.ph) {
+    if (info.pin) { try { await F.reauthenticateWithCredential(u, F.EmailAuthProvider.credential(u.email, pinPw(info.pin))); } catch (err) { if (PIN_BAD.includes(err.code)) { booting = false; return linkSyncView(); } } }
+    booting = false; if (me?.uid !== u.uid) await onUser(u); return;
+  }
   if (u && !isMemberUser(u)) { booting = false; return onUser(u); }  // 직원이 로그인해 둔 기기
   if (u) { await F.signOut(auth); me = null; renderHeader(); }
   if (!info.pin) return linkPinView();
-  await linkWithPin(info.pin);
+  await linkWithPin(info.pin, true);
 }
-async function linkWithPin(pin) {
+/* pinsync-v1: 체형분석 PIN을 회원 앱 비밀번호(PIN)로 맞춰요. 예전 체형분석 PIN은 딱 한 번만 물어봐요. */
+const PIN_BAD = ['auth/invalid-credential', 'auth/wrong-password', 'auth/invalid-login-credentials'];
+function linkSyncView(msg = '') {
+  linkCard(`<h1>PIN 번호 맞추기</h1><p class="lg-sub">${esc(linkInfo.name)} 님, 체형분석 PIN이 회원 앱 비밀번호와 달라요. 예전 체형분석 PIN을 <b>한 번만</b> 넣어 주세요. 그 뒤로는 회원 앱 비밀번호 하나로 자동으로 열려요.</p>
+    <form id="lf"><label>예전 체형분석 PIN<input name="old" type="password" required inputmode="numeric" maxlength="6" autocomplete="current-password" placeholder="••••"></label>
+    <p id="le" class="lg-err">${esc(msg)}</p><button class="pri lg-btn">맞추고 열기</button></form>
+    <p class="mute" style="font-size:13px">예전 PIN이 기억나지 않으면 담당 트레이너에게 "체형분석 PIN 다시 만들기"를 요청해 주세요.</p>`);
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); const old = new FormData(e.target).get('old'), b = e.target.querySelector('button');
+    if (!validPin(old)) { $('#le').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    b.disabled = true; booting = true;
+    try {
+      let u = auth.currentUser;
+      if (u && memberPhoneOf(u) === linkInfo.ph) await F.reauthenticateWithCredential(u, F.EmailAuthProvider.credential(u.email, pinPw(old)));
+      else { const ml = await F.getDoc(D('mlogins', linkInfo.ph)), rev = ml.exists() ? ml.data().rev || 0 : 0; u = (await F.signInWithEmailAndPassword(auth, memberEmail(rev ? `${linkInfo.ph}r${rev}` : linkInfo.ph), pinPw(old))).user; }
+      if (linkInfo.appPin && linkInfo.appPin !== old) await F.updatePassword(u, pinPw(linkInfo.appPin));
+      booting = false; pendingName = null; await onMemberUser(u);
+      toast('체형분석 PIN을 회원 앱 비밀번호와 같게 맞췄어요.');
+    } catch (err) {
+      console.error(err); booting = false;
+      $('#le').textContent = PIN_BAD.includes(err.code) ? '예전 체형분석 PIN이 맞지 않아요.' : authMsg(err);
+      b.disabled = false;
+    }
+  };
+}
+async function linkWithPin(pin, fromApp) {
   const { name, ph } = linkInfo; booting = true;
   let made = null;
   try {
@@ -1091,6 +1120,7 @@ async function linkWithPin(pin) {
   } catch (err) {
     console.error(err);
     if (made) await made.user.delete().catch(() => F.signOut(auth).catch(() => { }));
+    if (fromApp && !made && PIN_BAD.includes(err.code)) { booting = false; return linkSyncView(); }
     linkPinView(['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/email-already-in-use'].includes(err.code) ? '체형분석 PIN이 회원 앱과 달라요. 체형분석에서 쓰던 PIN을 한 번만 넣어 주세요. 잊으셨다면 담당 트레이너에게 말씀해 주세요.' : authMsg(err));
   } finally { booting = false; }
 }
