@@ -1003,7 +1003,8 @@ if (new URLSearchParams(location.search).has('install')) installOverlay();
 /* ---------------- 회원 앱에서 로그인 이어받기 (poselink-v1) ----------------
    회원 앱의 체형 탭(?from=member)이 이름·연락처·PIN을 넘겨주면 다시 묻지 않고 들어가요.
    PIN은 로그인에만 쓰고 저장하지 않아요. 회원 앱 주소에서 온 메시지만 받아요. */
-const LINK_ORIGINS = ['https://bemovegym24-member.web.app', 'https://bemovegym24-member.firebaseapp.com'];
+const LINK_ORIGINS = ['https://bemovegym24-member.web.app', 'https://bemovegym24-member.firebaseapp.com',
+  'https://bemovegym24-member--v3-preview-hfk6dxnm.web.app']; // 마지막은 회원 앱 미리보기 주소
 const LINKED = new URLSearchParams(location.search).get('from') === 'member' && window.parent !== window;
 let linkInfo = null, linkChain = Promise.resolve();
 const linkOriginOk = o => LINK_ORIGINS.includes(o) || (EMU && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o));
