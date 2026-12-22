@@ -1,6 +1,6 @@
 // 체형 평가: 사진 관절점 → 정상 / 편위 관찰 / 사진만으로 판단 어려움 / 측정 불가
 // 원칙: 근거 없는 각도·정상 범위를 만들지 않는다. 사진으로 볼 수 없는 항목은 트레이너가 직접 체크한다.
-import { computeView, clsOf, quality, VIEWS } from './analysis.js?v=21';
+import { computeView, clsOf, quality, VIEWS } from './analysis.js?v=22';
 
 export const CLS = {
   ok: { t: '정상 범위로 관찰됨', s: '정상', c: 'c-ok' },

@@ -1,11 +1,11 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { detectPose, normalizePhoto, $, esc, VIEWS, today, uid, toast, loadPoser, quality, drawPose, loadImg } from './analysis.js?v=21';
-import { assess, drawCls, CLS, PATS, MUS, FIND, anatomyPair } from './assess.js?v=21';
-import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=21';
+import { detectPose, normalizePhoto, $, esc, VIEWS, today, uid, toast, loadPoser, quality, drawPose, loadImg } from './analysis.js?v=22';
+import { assess, drawCls, CLS, PATS, MUS, FIND, anatomyPair } from './assess.js?v=22';
+import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=22';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=21';
-import { HERO_SVG } from './hero.js?v=21';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=21';
+import { firebaseConfig } from './firebase-config.js?v=22';
+import { HERO_SVG } from './hero.js?v=22';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=22';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -878,7 +878,7 @@ function viewExplainHtml(t, A, staff) {
     const say = viewScript(v, its, staff);
     return `<div class="vx"><div class="vx-ph">${t.views[v] ? `<canvas data-vx="${v}"></canvas>` : `<div class="sph-none" style="aspect-ratio:3/4;border-radius:10px">사진 없음</div>`}</div>
       <div class="vx-b"><h3>${VIEWS[v]} <small class="mute">${VX_SUB[v]}</small></h3><p class="vx-sum">${sum}</p>
-      ${say ? `<div class="vx-say"><b>${staff ? '💬 회원님께 이렇게 설명해 보세요' : '💬 쉽게 말하면'}</b><p>${esc(say)}</p></div>` : ''}
+      ${say ? `<div class="vx-say"><b>💬 쉽게 말하면</b><p>${esc(say)}</p></div>` : ''}
       <div class="vx-grid">${order.map(card).join('')}</div></div></div>`;
   }).join('');
 }
@@ -890,7 +890,7 @@ async function viewResult(id, tid) {
   const photo = v => t.views[v] ? `<div class="sph"><canvas data-v="${v}"></canvas><span class="sph-c">${VIEWS[v]}${A.vq[v]?.ok ? '' : ' · 재촬영 필요'}</span></div>` : `<div class="sph sph-none"><span>${VIEWS[v]}<br>사진 없음</span></div>`;
   const topHtml = A.top.length ? A.top.map((i, n) => `<li><span class="num">${n + 1}</span><div><b>${esc(PATS[i.pat].t)}</b><small>${VIEWS[i.view]} · ${esc(i.by === 'trainer' ? '트레이너 육안 확인' : i.ev)}</small></div></li>`).join('') : '<li class="none">뚜렷한 정렬 편위가 관찰되지 않았어요.<br><small>지금 정렬을 유지하는 운동을 이어 가세요.</small></li>';
   const chips = (arr, kind, n = 6) => arr.length ? arr.slice(0, n).map(k => musChip(k, kind)).join('') + (arr.length > n ? `<span class="mute" style="font-size:12px">외 ${arr.length - n}</span>` : '') : '<span class="mute" style="font-size:12.5px">해당 없음</span>';
-  const pendingNote = staff && A.pending ? `<span class="ctag c-pend">트레이너 확인 전 ${A.pending}</span>` : '';
+  const pendingNote = staff && A.pending ? `<span class="ctag c-pend">직접 확인 예정 ${A.pending}</span>` : '';
   app.innerHTML = `
   <div class="noprint row" style="justify-content:space-between;margin-bottom:10px">
     <button class="ghost sm" id="back">‹ ${isMember() ? '내 기록 목록' : esc(m.name) + ' 님 이력'}</button>
