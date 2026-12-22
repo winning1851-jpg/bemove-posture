@@ -105,6 +105,8 @@ const isPhone = () => Math.min(screen.width, screen.height) < 600 && matchMedia(
 let loginMode = (URL_MODE === 'member' || URL_MODE === 'staff') ? URL_MODE : (localStorage.getItem('bm-login-mode') || (isPhone() ? 'member' : 'staff'));
 if (URL_MODE === 'member' || URL_MODE === 'staff') localStorage.setItem('bm-login-mode', URL_MODE);
 const normName = s => String(s || '').replace(/\s/g, '');
+// 회원 이름 비교: 센터 기록의 "홍길동PT", "홍길동님", "홍길동(오전)" 도 회원 앱 이름 "홍길동"과 같게 봐요
+const memName = s => normName(s).replace(/\(.*?\)/g, '').replace(/(PT|님)+$/i, '');
 const validPhone = d => /^01\d{8,9}$/.test(digits(d));
 const validPin = p => /^\d{4,6}$/.test(p);
 let pendingName = null;
@@ -262,7 +264,7 @@ function memberFirstPinView(pre = {}) {
       const ml = await F.getDoc(D('mlogins', ph)).catch(() => null);
       const n = ml?.exists() ? (ml.data().rev || 0) + 1 : 0;
       cr = await F.createUserWithEmailAndPassword(auth, memberEmail(n ? `${ph}r${n}` : ph), pinPw(pin));
-      const found = (await F.getDocs(F.query(F.collection(db, 'members'), F.where('phone', '==', ph)))).docs.map(d => ({ ...d.data(), id: d.id })).filter(m => normName(m.name) === normName(name));
+      const found = (await F.getDocs(F.query(F.collection(db, 'members'), F.where('phone', '==', ph)))).docs.map(d => ({ ...d.data(), id: d.id })).filter(m => memName(m.name) === memName(name));
       if (!found.length) return fail('센터에 등록된 정보와 맞지 않아요. 이름과 연락처를 확인하거나 담당 트레이너에게 연락처 등록을 요청해 주세요.');
       const m = found.sort((x, y) => (y.updated || 0) - (x.updated || 0))[0];
       if (m.appUid) return fail('이미 PIN 번호를 만드셨어요. 로그인 화면에서 들어오세요. PIN을 잊으셨다면 담당 트레이너에게 말씀해 주세요.');
@@ -290,7 +292,7 @@ function legacyLogin() {
 }
 let booting = false, handling = null;
 async function onUser(user) {
-  if (!user) { me = null; renderHeader(); return viewLogin(); }
+  if (!user) { me = null; renderHeader(); return linkInfo ? linkPinView() : viewLogin(); }
   if (isMemberUser(user)) return onMemberUser(user);
   let s;
   for (let i = 0; i < 3; i++) { try { s = await F.getDoc(D('users', user.uid)); if (s.exists()) break; } catch { } await new Promise(r => setTimeout(r, 600)); }
@@ -316,8 +318,9 @@ async function onMemberUser(user) {
   let found = [];
   try { found = (await F.getDocs(F.query(F.collection(db, 'members'), F.where('appUid', '==', user.uid)))).docs.map(d => ({ ...d.data(), id: d.id })); } catch (e) { console.error(e); }
   const m = found.sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
-  if (!m || (nm != null && normName(nm) !== normName(m.name))) {
+  if (!m || (nm != null && memName(nm) !== memName(m.name))) {
     await F.signOut(auth); me = null; renderHeader();
+    if (!m && linkInfo) return linkNoRecordView();
     return viewLogin(m ? '이름, 연락처, PIN 번호를 다시 확인해 주세요.' : '연결된 회원 기록이 없어요. 담당 트레이너에게 문의해 주세요.');
   }
   me = { uid: user.uid, role: 'member', name: m.name, memberId: m.id };
@@ -997,6 +1000,73 @@ function installOverlay() {
 }
 if (new URLSearchParams(location.search).has('install')) installOverlay();
 
+/* ---------------- 회원 앱에서 로그인 이어받기 (poselink-v1) ----------------
+   회원 앱의 체형 탭(?from=member)이 이름·연락처·PIN을 넘겨주면 다시 묻지 않고 들어가요.
+   PIN은 로그인에만 쓰고 저장하지 않아요. 회원 앱 주소에서 온 메시지만 받아요. */
+const LINK_ORIGINS = ['https://bemovegym24-member.web.app', 'https://bemovegym24-member.firebaseapp.com'];
+const LINKED = new URLSearchParams(location.search).get('from') === 'member' && window.parent !== window;
+let linkInfo = null, linkChain = Promise.resolve();
+const linkOriginOk = o => LINK_ORIGINS.includes(o) || (EMU && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o));
+const memberPhoneOf = u => isMemberUser(u) ? (/^m(\d+)/.exec(u.email) || [])[1] : '';
+function startLink() {
+  booting = true; window.__booted = true;
+  const release = setTimeout(() => { if (!linkInfo) { booting = false; onUser(auth.currentUser); } }, 8000);
+  window.addEventListener('message', e => {
+    if (e.source !== window.parent || !linkOriginOk(e.origin)) return;
+    const d = e.data || {};
+    if (d.type === 'bm-pose-login' && validPhone(d.t)) { clearTimeout(release); linkChain = linkChain.then(() => linkLogin({ name: String(d.n || '').trim().slice(0, 20), ph: digits(d.t), pin: validPin(d.pin || '') ? d.pin : '' })).catch(err => { console.error(err); booting = false; linkPinView(authMsg(err)); }); }
+    if (d.type === 'bm-pose-logout') { clearTimeout(release); linkChain = linkChain.then(async () => { booting = true; linkInfo = null; me = null; app.innerHTML = ''; renderHeader(); if (isMemberUser(auth.currentUser)) await F.signOut(auth); }).catch(() => { }); }
+  });
+  // 비밀이 없는 신호라 받는 주소를 정하지 않아요
+  window.parent.postMessage({ type: 'bm-pose-ready' }, '*');
+}
+async function linkLogin(info) {
+  booting = true; linkInfo = { name: info.name, ph: info.ph };
+  await auth.authStateReady();
+  const u = auth.currentUser;
+  if (u && memberPhoneOf(u) === info.ph) { booting = false; if (me?.uid !== u.uid) await onUser(u); return; }
+  if (u && !isMemberUser(u)) { booting = false; return onUser(u); }  // 직원이 로그인해 둔 기기
+  if (u) { await F.signOut(auth); me = null; renderHeader(); }
+  if (!info.pin) return linkPinView();
+  await linkWithPin(info.pin);
+}
+async function linkWithPin(pin) {
+  const { name, ph } = linkInfo; booting = true;
+  let made = null;
+  try {
+    const ml = await F.getDoc(D('mlogins', ph)), rev = ml.exists() ? ml.data().rev || 0 : 0;
+    let cr;
+    if (ml.exists()) cr = await F.signInWithEmailAndPassword(auth, memberEmail(rev ? `${ph}r${rev}` : ph), pinPw(pin));
+    else {
+      cr = made = await F.createUserWithEmailAndPassword(auth, memberEmail(ph), pinPw(pin));
+      const m = (await F.getDocs(F.query(F.collection(db, 'members'), F.where('phone', '==', ph)))).docs.map(d => ({ ...d.data(), id: d.id })).filter(x => memName(x.name) === memName(name) && !x.appUid).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0];
+      if (!m) { await cr.user.delete(); made = null; return linkNoRecordView(); }
+      await F.updateDoc(D('members', m.id), { appUid: cr.user.uid, appSet: Date.now() });
+      made = null;
+      await F.setDoc(D('mlogins', ph), { rev: 0 });
+    }
+    pendingName = null; await onMemberUser(cr.user);
+  } catch (err) {
+    console.error(err);
+    if (made) await made.user.delete().catch(() => F.signOut(auth).catch(() => { }));
+    linkPinView(['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/email-already-in-use'].includes(err.code) ? '체형분석 PIN이 회원 앱과 달라요. 체형분석에서 쓰던 PIN을 한 번만 넣어 주세요. 잊으셨다면 담당 트레이너에게 말씀해 주세요.' : authMsg(err));
+  } finally { booting = false; }
+}
+function linkCard(inner) { window.__booted = true; app.innerHTML = `<section class="lg-card" style="max-width:440px;margin:24px auto">${inner}</section>`; }
+function linkPinView(msg = '') {
+  linkCard(`<h1>내 체형분석 보기</h1><p class="lg-sub">${esc(linkInfo.name)} 님(${esc(fmtPhone(linkInfo.ph))}), PIN 번호를 한 번만 넣어 주세요. 다음부터는 바로 열려요.</p>
+    <form id="lf"><label>PIN 번호 (숫자 4~6자리)<input name="pin" type="password" required inputmode="numeric" maxlength="6" autocomplete="current-password" placeholder="••••"></label>
+    <p id="le" class="lg-err">${esc(msg)}</p><button class="pri lg-btn">내 결과 보기</button></form>`);
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); const pin = new FormData(e.target).get('pin');
+    if (!validPin(pin)) { $('#le').textContent = 'PIN 번호는 숫자 4~6자리예요.'; return; }
+    e.target.querySelector('button').disabled = true; await linkWithPin(pin);
+  };
+}
+function linkNoRecordView() {
+  linkCard(`<h1>아직 체형분석 기록이 없어요</h1><p class="lg-sub">센터에서 체형분석을 받으면 여기에서 결과지를 바로 볼 수 있어요. 이미 받으셨다면 담당 트레이너에게 이름과 연락처 등록을 확인해 달라고 말씀해 주세요.</p>`);
+}
+
 /* ---------------- 시작 ---------------- */
 $('#homeBtn').onclick = () => go({ name: 'home' });
 $('#trBtn').onclick = () => go({ name: 'trainers' });
@@ -1005,5 +1075,6 @@ renderHeader();
 if (!initFirebase()) {
   app.innerHTML = '<section class="panel" style="max-width:520px;margin:40px auto"><h2>서버 연결 설정이 필요해요</h2><p class="mute">firebase-config.js에 Firebase 설정값이 아직 들어가지 않았어요.</p></section>';
 } else {
+  if (LINKED) startLink();
   F.onAuthStateChanged(auth, u => { if (booting) return; const k = u?.uid || ''; if (k && (me?.uid === k || handling === k)) return; handling = k; onUser(u).finally(() => { if (handling === k) handling = null; }); });
 }
