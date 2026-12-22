@@ -238,7 +238,7 @@ function computeView(view, ptsN, w, h, heightCm) {
   if (view === 'side') {
     const dir = Math.sign(p.toe.x - p.heel.x) || Math.sign(p.nose.x - p.ear.x) || 1; // 앞쪽 방향
     const fa = deg(Math.atan2((p.ear.x - p.sh.x) * dir, p.sh.y - p.ear.y));
-    out.fhead = { v: Math.max(0, fa), desc: fa < ITEMS.fhead.t[0] ? `귀가 어깨 수직선 가까이 있습니다 (${r1(Math.max(0, fa))}°).` : `귀가 어깨 수직선보다 ${r1(fa)}° 앞으로 나와 있습니다${k ? ` (약 ${r1(Math.abs(p.ear.x - p.sh.x) * k)}cm)` : ''}. 목·어깨 부담이 커지기 쉬운 자세입니다.`, pat: 'fhead', at: 'sh' };
+    out.fhead = { v: Math.max(0, fa), desc: fa < ITEMS.fhead.t[0] ? `귀가 어깨 수직선 가까이 있습니다 (${r1(Math.max(0, fa))}°).` : `귀가 어깨 수직선보다 ${r1(fa)}° 앞으로 나와 있습니다${k ? ` (약 ${r1(Math.abs(p.ear.x - p.sh.x) * k)}cm)` : ''}. 목·어깨 부담이 커지기 쉬운 자세입니다.`, pat: 'fhead', at: 'sh', cm: k ? r1(Math.abs(p.ear.x - p.sh.x) * k) : null };
     const tr = (p.sh.x - p.hip.x) * dir / ((p.hip.y - p.sh.y) || 1) * 100;
     out.trunk = { v: tr, desc: Math.abs(tr) < ITEMS.trunk.t[0] ? '상체가 골반 위에 잘 쌓여 있습니다.' : tr < 0 ? '상체가 골반보다 뒤로 젖혀져 있습니다.' : '상체가 골반보다 앞으로 숙여져 있습니다.', pat: tr < 0 ? 'trunkBack' : 'trunkFwd' };
     const pf = (p.hip.x - p.ank.x) * dir / ((p.ank.y - p.hip.y) || 1) * 100;

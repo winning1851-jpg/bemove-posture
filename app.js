@@ -1,11 +1,11 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { detectPose, normalizePhoto, $, esc, VIEWS, today, uid, toast, loadPoser, quality, drawPose, loadImg } from './analysis.js?v=20';
-import { assess, drawCls, CLS, PATS, MUS, FIND, anatomyPair } from './assess.js?v=20';
-import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=20';
+import { detectPose, normalizePhoto, $, esc, VIEWS, today, uid, toast, loadPoser, quality, drawPose, loadImg } from './analysis.js?v=21';
+import { assess, drawCls, CLS, PATS, MUS, FIND, anatomyPair } from './assess.js?v=21';
+import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=21';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=20';
-import { HERO_SVG } from './hero.js?v=20';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=20';
+import { firebaseConfig } from './firebase-config.js?v=21';
+import { HERO_SVG } from './hero.js?v=21';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=21';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -840,6 +840,49 @@ async function shareResult(m, t, A) {
 }
 const clsTag = (cls, label) => `<span class="ctag ${CLS[cls].c}">${esc(label || CLS[cls].s)}</span>`;
 const musChip = (k, kind) => { const [en, ko] = [MUS[k].replace(/\(.*\)$/, ''), MUS[k].match(/\((.*)\)$/)?.[1] || '']; return `<span class="mchip m-${kind}"><b>${esc(ko)}</b><small>${esc(en)}</small></span>`; };
+// 앞·옆·뒷모습 상세 설명 (회원에게 그대로 말해 줄 수 있는 쉬운 말)
+const VX_SUB = { front: '앞에서 본 모습', side: '옆에서 본 모습', back: '뒤에서 본 모습', bend: '허리 숙여 뒤에서 본 모습' };
+const short = n => { const m = n.match(/^[A-Za-z][A-Za-z ]+\((.+)\)/); return (m ? m[1] : n.replace(/\s*\(.*?\)\s*/g, '')).replace(/[◀▶]/g, '').trim(); };
+const cmSay = i => i.cm != null && i.cm >= 0.5 && i.cls === 'dev' ? (i.k === 'sFhp' ? ` 사진으로 재 보면 귀가 어깨보다 약 ${i.cm}cm 앞에 있어요.` : /Sh$|Pel$/.test(i.k) ? ` 사진으로 재 보면 높이 차이가 약 ${i.cm}cm예요.` : '') : '';
+const cmTxt = i => i.cm != null && i.cm >= 0.5 && i.cls === 'dev' ? `사진 추정 약 ${i.cm}cm` : '';
+function viewScript(v, its, staff) {
+  const dev = its.filter(i => i.cls === 'dev' && i.pat), ok = its.filter(i => i.cls === 'ok'), hard = its.filter(i => i.cls === 'hard');
+  const VN = VIEWS[v];
+  if (!its.some(i => i.cls !== 'na')) return '';
+  const seen = new Set(), ds = dev.filter(i => !seen.has(i.pat) && seen.add(i.pat));
+  let s = '';
+  if (!ds.length) s = `${VN}에서 보면 정렬이 고르게 잘 맞아요. 지금 하는 운동을 꾸준히 이어 가면 돼요.`;
+  else {
+    const P0 = PATS[ds[0].pat];
+    s = `${VN}에서 보면 ` + ds.slice(0, 2).map((i, n) => (n ? '그리고 ' : '') + PATS[i.pat].easy + cmSay(i)).join(' ');
+    s += ` 이런 자세가 계속되면 ${P0.daily.split(',')[0].trim()} 같은 불편이 생기기 쉬워요. 운동은 ${P0.goal} 쪽으로 진행하고, 평소에는 ${P0.tip.replace(/\s*\d+초$/, '')}를 해 주세요.`;
+  }
+  if (ok.length && ds.length) s += ` ${ok.slice(0, 2).map(i => short(i.name)).join(', ')}은(는) 잘 맞아요.`;
+  if (hard.length && staff) s += ` ${hard.slice(0, 2).map(i => short(i.name)).join(', ')}은(는) 사진만으로는 판단이 어려워 직접 확인해 볼게요.`;
+  return s;
+}
+function viewExplainHtml(t, A, staff) {
+  const vs = ['front', 'side', 'back', ...(t.views.bend ? ['bend'] : [])];
+  return vs.map(v => {
+    const its = A.items.filter(i => i.view === v), q = A.vq[v];
+    const dev = its.filter(i => i.cls === 'dev'), ok = its.filter(i => i.cls === 'ok'), hard = its.filter(i => i.cls === 'hard');
+    const sum = !t.views[v] ? `${VIEWS[v]} 사진이 없어 이 방향은 측정하지 못했어요.` : q && !q.ok ? `이 사진은 재촬영이 필요해 분석하지 않았어요. (${q.reasons[0]})` :
+      `${its.length}개 항목 중 <b class="okc">${ok.length}개는 고르게 잘 맞고</b>${dev.length ? `, <b class="devc">${uniq(dev.map(i => short(i.name))).join(' · ')}</b>에서 차이가 보여요` : ', 뚜렷한 차이는 보이지 않아요'}${hard.length ? `. ${hard.length}개는 사진만으로 판단하기 어려워요` : ''}.`;
+    const card = i => {
+      const P = i.pat ? PATS[i.pat] : null, cm = cmTxt(i);
+      return `<div class="vx-it ${CLS[i.cls].c}"><div class="vx-h"><span class="vx-ic">${i.cls === 'ok' ? '✓' : i.cls === 'dev' ? '!' : i.cls === 'hard' ? '?' : '–'}</span><b>${esc(i.name)}</b>${clsTag(i.cls, i.cls === 'dev' ? i.label : null)}${cm ? `<span class="vx-cm">${esc(cm)}</span>` : ''}</div>
+        ${P ? `<p class="vx-easy">${esc(P.easy)}</p><div class="vx-sub"><b>생활 속 영향</b><span>${esc(P.daily)}</span></div><div class="vx-sub"><b>평소에 할 것</b><span>${esc(P.tip)}</span></div>` : ''}
+        <small class="vx-ev">${i.cls === 'na' ? esc(i.ev) : `근거: ${esc(i.ev)}`}</small></div>`;
+    };
+    const order = [...dev, ...hard, ...ok, ...its.filter(i => i.cls === 'na')];
+    const say = viewScript(v, its, staff);
+    return `<div class="vx"><div class="vx-ph">${t.views[v] ? `<canvas data-vx="${v}"></canvas>` : `<div class="sph-none" style="aspect-ratio:3/4;border-radius:10px">사진 없음</div>`}</div>
+      <div class="vx-b"><h3>${VIEWS[v]} <small class="mute">${VX_SUB[v]}</small></h3><p class="vx-sum">${sum}</p>
+      ${say ? `<div class="vx-say"><b>${staff ? '💬 회원님께 이렇게 설명해 보세요' : '💬 쉽게 말하면'}</b><p>${esc(say)}</p></div>` : ''}
+      <div class="vx-grid">${order.map(card).join('')}</div></div></div>`;
+  }).join('');
+}
+const uniq = a => [...new Set(a)];
 async function viewResult(id, tid) {
   const m = await loadMember(id); const ti = m?.tests.findIndex(t => t.id === tid); if (!m || ti < 0) return go({ name: 'home' });
   const t = m.tests[ti], A = assess(t), prevT = m.tests[ti - 1], PA = prevT ? assess(prevT) : null;
@@ -868,7 +911,10 @@ async function viewResult(id, tid) {
     <p class="sum-foot">사진 속 관절 위치로 정렬을 비교한 참고 자료예요. 근육의 실제 근력·긴장도는 사진으로 확정할 수 없어 '가능성'으로 표시하며, 트레이너의 신체검사·기능평가로 확인합니다.</p>
   </section>
 
-  <section class="panel sec"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">A. 신체 정렬 분석</h2><div class="tabs noprint" id="tabs">${[...main, ...(t.views.bend ? ['bend'] : [])].map((v, n) => `<button data-f="${v}" class="${n ? '' : 'on'}">${VIEWS[v]}</button>`).join('')}<button data-f="all">전체</button></div></div>
+  <section class="panel sec"><h2>A. 신체 정렬 분석 <span class="mute" style="font-size:13px;font-weight:500">앞·옆·뒷모습 설명</span></h2>
+    <p class="mute" style="font-size:12.5px;margin:-4px 0 12px">사진 위 색깔 선: <span style="color:#6fdaa5">초록</span> 정상 · <span style="color:#ffa266">주황</span> 편위 관찰 · <span style="color:#c4cbd2">회색</span> 판단 어려움. ▼는 더 낮은 쪽, ○는 확인할 관절, 하늘색 점선은 기준 수직선, 흰 점선 원은 바른 자세일 때의 위치예요. ◀ ▶는 사진에서 보이는 방향이에요.</p>
+    ${viewExplainHtml(t, A, staff)}</section>
+  <section class="panel sec"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">항목별 판정표 <span class="mute" style="font-size:13px;font-weight:500">판단 근거${staff ? ' · 트레이너 판정' : ''}</span></h2><div class="tabs noprint" id="tabs">${[...main, ...(t.views.bend ? ['bend'] : [])].map((v, n) => `<button data-f="${v}" class="${n ? '' : 'on'}">${VIEWS[v]}</button>`).join('')}<button data-f="all">전체</button></div></div>
     <div class="legend">${['ok', 'dev', 'hard', 'na'].map(k => `${clsTag(k)}<span class="mute">${k === 'ok' ? '정상 범위로 관찰됨' : k === 'dev' ? '정렬의 비대칭 또는 편위가 관찰됨' : k === 'hard' ? '사진만으로 판단하기 어려움' : '사진이 없거나 재촬영 필요'}</span>`).join('')}</div>
     <div id="align"></div>
     ${staff ? '<p class="mute" style="font-size:12.5px;margin:8px 0 0">AI는 관절점으로 볼 수 있는 항목만 판정해요. 사진으로 볼 수 없는 항목(견갑골, 흉추·요추 곡선, 골반 경사 등)은 트레이너가 직접 보고 오른쪽에서 골라 주세요. 고른 내용이 결과지에 바로 반영돼요.</p>' : ''}</section>
@@ -900,6 +946,7 @@ async function viewResult(id, tid) {
   ${staff ? `<section class="panel sec"><h2>트레이너 메모</h2><textarea id="memo" rows="3" placeholder="상담 내용, 통증 부위, 기능평가 결과, 다음 목표 등을 적어 두세요.">${esc(t.memo || '')}</textarea><div class="row noprint" style="justify-content:flex-end;margin-top:8px"><span class="mute" id="ms" style="font-size:12.5px"></span></div></section>` : (t.memo ? `<section class="panel sec"><h2>트레이너 메모</h2><p style="white-space:pre-wrap;margin:0">${esc(t.memo)}</p></section>` : '')}
   <p class="mute" style="font-size:12px;margin-top:14px">이 결과지는 사진 속 관절 위치로 정렬을 비교한 운동 지도용 참고 자료이며 의학적 진단이 아닙니다. 통증이 있거나 차이가 크면 전문 의료진과 상담하세요.</p>`;
 
+  for (const c of app.querySelectorAll('canvas[data-vx]')) { const v = c.dataset.vx, d = t.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { cls: drawCls(A, v), bad: !A.vq[v]?.ok })); }
   for (const c of app.querySelectorAll('.sph canvas')) { const v = c.dataset.v, d = t.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { cls: drawCls(A, v), bad: !A.vq[v]?.ok })); }
   for (const c of app.querySelectorAll('canvas[data-ba]')) { const pv = c.dataset.ba === 'prev', tt = pv ? prevT : t, AA = pv ? PA : A, v = c.dataset.v, d = tt.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { cls: drawCls(AA, v), bad: !AA.vq[v]?.ok })); }
   const drawAlign = f => {

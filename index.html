@@ -244,6 +244,17 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
 @media(max-width:1000px){.sum-grid{grid-template-columns:1fr 1fr}.sum-grid>div:first-child{grid-column:1/-1}.plan{grid-template-columns:1fr 1fr}}
 @media(max-width:640px){.sum-grid{grid-template-columns:1fr}.mus3{grid-template-columns:1fr}.plan{grid-template-columns:1fr}.arow{grid-template-columns:1fr auto;}.arow .ae,.arow .as{grid-column:1/-1}.anats{grid-template-columns:1fr}.anat-b{grid-template-columns:1fr 1fr}.anat-m{grid-column:1/-1}.sum-head h2 small{display:block;margin:2px 0 0}}
 @media print{.sum{background:#fff;color:#111;border:1px solid #ccc;break-after:page}.toplist li,.plan>div,.anat{background:#fff;color:#111;border:1px solid #ccc}.ctag,.mchip{color:#111}}
+.vx{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:16px;padding:14px 0;border-top:1px solid #3a3a3a}.vx:first-of-type{border-top:0}
+.vx-ph canvas{width:100%;border-radius:10px;background:#000;display:block;position:sticky;top:80px}.vx-b h3{margin:0 0 4px;font-size:19px}.vx-b h3 small{font-size:13px;font-weight:500}
+.vx-sum{margin:0 0 10px;font-size:14px}.okc{color:#6fdaa5}.devc{color:#ffa266}
+.vx-say{background:#f26a2e14;border:1px solid #f26a2e55;border-radius:10px;padding:10px 12px;margin-bottom:10px}.vx-say b{font-size:13px;color:var(--or)}.vx-say p{margin:4px 0 0;font-size:14.5px;line-height:1.6}
+.vx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+.vx-it{border-radius:10px;padding:9px 11px;border:1px solid #3a3a3a;background:#262626;display:grid;gap:5px;align-content:start}.vx-it.c-dev{border-color:#ff8a3d55;background:#ff8a3d0d}.vx-it.c-ok{border-color:#4cc38a33}.vx-it.c-na{opacity:.6}
+.vx-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.vx-h b{font-size:13.5px;flex:1;min-width:120px}.vx-ic{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:900;background:#444}.c-ok .vx-ic{background:#4cc38a;color:#111}.c-dev .vx-ic{background:#ff8a3d;color:#111}.c-hard .vx-ic{background:#9aa3ad;color:#111}
+.vx-cm{font-size:11.5px;color:#ffd23f;background:#ffd23f18;border-radius:6px;padding:2px 6px}
+.vx-easy{margin:0;font-size:13.5px;line-height:1.5}.vx-sub{display:grid;grid-template-columns:78px 1fr;gap:6px;font-size:12.5px}.vx-sub b{color:var(--mute);font-weight:700}.vx-ev{font-size:11.5px;color:var(--mute)}
+@media(max-width:640px){.vx{grid-template-columns:1fr}.vx-ph{max-width:260px}.vx-ph canvas{position:static}}
+@media print{.vx-it,.vx-say{background:#fff;color:#111;border-color:#ccc}}
 </style>
 </head>
 <body>
@@ -274,7 +285,7 @@ th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap}
   setTimeout(function(){if(!window.__booted)__bootErr('시간 초과 (15초 동안 화면을 못 띄움)')},15000);
 })();
 </script>
-<script type="module" src="app.js?v=20"></script>
+<script type="module" src="app.js?v=21"></script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:'&&window.top===window.self)navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body>
 </html>
