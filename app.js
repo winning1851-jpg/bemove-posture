@@ -1,10 +1,11 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { detectPose, normalizePhoto, $, esc, VIEWS, VIEW_LR, PARTS, today, uid, toast, loadPoser, toPoints, ITEMS, computeView, status, ST, grade, GRADE_TXT, GRADE_COL, strictScore, summarize, fmtV, PAT, bodySvg, muscleMarks, drawPose, loadImg, fileToData } from './analysis.js?v=17';
-import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=17';
+import { detectPose, normalizePhoto, $, esc, VIEWS, today, uid, toast, loadPoser, quality, drawPose, loadImg } from './analysis.js?v=20';
+import { assess, drawCls, CLS, PATS, MUS, FIND, anatomyPair } from './assess.js?v=20';
+import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=20';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=17';
-import { HERO_SVG } from './hero.js?v=17';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=17';
+import { firebaseConfig } from './firebase-config.js?v=20';
+import { HERO_SVG } from './hero.js?v=20';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=20';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -47,8 +48,8 @@ async function loadMember(id) {
 function memberData(m) { const { id, tests, ...rest } = m; return rest; }
 async function saveMemberInfo(m) { m.updated = Date.now(); await F.setDoc(D('members', m.id), memberData(m)); }
 async function refreshSummary(m) {
-  const last = m.tests[m.tests.length - 1], s = last ? summarize(last) : null;
-  Object.assign(m, { testCount: m.tests.length, lastDate: last?.date || '', lastScore: s?.total ?? null, lastGrade: s?.grade || '', lastPrio: s ? s.prio.map(p => p.name).slice(0, 2) : [], updated: Date.now() });
+  const last = m.tests[m.tests.length - 1], s = last ? assess(last) : null;
+  Object.assign(m, { testCount: m.tests.length, lastDate: last?.date || '', lastScore: null, lastGrade: '', lastDev: s ? s.counts.dev : null, lastPrio: s ? s.top.map(i => PATS[i.pat].t).slice(0, 2) : [], updated: Date.now() });
   await F.setDoc(D('members', m.id), memberData(m));
 }
 async function addTest(m, t) {
@@ -542,7 +543,6 @@ async function viewHome() {
       <div><b>컴퓨터 (윈도우 · 맥)</b><p>Chrome·Edge 주소창 오른쪽의 설치 아이콘(또는 메뉴 → 앱 설치)을 누르면 따로 창이 뜨는 앱이 됩니다.</p></div>
     </div>
   </section>`;
-  const gcol = { A: 'var(--ok)', B: '#9bd35a', C: 'var(--warn)', D: 'var(--bad)' };
   const draw = () => {
     const q = $('#q').value.trim();
     const f = ms.filter(m => (!q || m.name.includes(q)) && (filterTrainer === 'all' || m.trainerId === filterTrainer));
@@ -550,7 +550,7 @@ async function viewHome() {
     $('#mc').textContent = `${f.length}명 · 결과지 ${tests}장`;
     $('#ml').innerHTML = f.length ? f.map(m => `<div class="m" data-id="${esc(m.id)}" tabindex="0" role="button">
       <div style="flex:1"><b>${esc(m.name)}</b> <span class="mute">님</span><div class="mute" style="font-size:12.5px">${m.testCount ? `최근 검사 ${esc(m.lastDate)} · ${esc(m.testCount)}회` : '검사 기록 없음'}${isAdmin() ? ` · 담당 ${esc(trainerName(m.trainerId))}` : ''}</div></div>
-      ${m.lastGrade ? `<span class="gbadge g${esc(m.lastGrade)}" style="width:38px;height:38px">${esc(m.lastGrade)}</span><span style="min-width:44px;text-align:right"><b style="font-size:17px">${esc(m.lastScore)}</b><span class="mute" style="font-size:12px">점</span></span>` : '<span class="mute" style="font-size:12.5px">검사 전</span>'}</div>`).join('')
+      ${m.testCount ? (m.lastDev != null ? (m.lastDev ? `<span class="ctag c-dev">편위 관찰 ${esc(m.lastDev)}</span>` : '<span class="ctag c-ok">뚜렷한 편위 없음</span>') : '<span class="mute" style="font-size:12.5px">결과지 보기</span>') : '<span class="mute" style="font-size:12.5px">검사 전</span>'}</div>`).join('')
       : `<p class="mute">${q ? '찾는 회원이 없어요.' : '아직 결과지가 없어요. "체형분석 시작"을 눌러 첫 회원을 검사하세요.'}</p>`;
   };
   if ($('#tfil')) { $('#tfil').value = filterTrainer; $('#tfil').onchange = e => { filterTrainer = e.target.value; draw(); }; }
@@ -593,14 +593,13 @@ async function viewMyTests() {
   app.innerHTML = '<p class="mute">불러오는 중…</p>';
   const m = await loadMember(me.memberId);
   if (!m) { app.innerHTML = '<section class="panel"><p>기록을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요.</p></section>'; return; }
-  const rows = m.tests.map((t, i) => ({ t, s: summarize(t), i })).reverse();
+  const rows = m.tests.map((t, i) => ({ t, s: assess(t), i })).reverse();
   app.innerHTML = `
   <section class="hm-hero my-hero"><div class="hm-logo">${LOGO_FULL}</div><div><div class="eyebrow">BE:MOVE GYM 체형분석</div><h2 style="margin:4px 0 2px;font-size:26px">${esc(m.name)} 님의 체형 기록</h2><p class="mute" style="margin:0;font-size:14px">검사 ${m.tests.length}회${rows[0] ? ` · 최근 ${esc(fmtD(rows[0].t.date))}` : ''}</p></div></section>
   ${rows.length ? `<div class="mylist">${rows.map(({ t, s, i }) => {
-    const prev = m.tests[i - 1] ? summarize(m.tests[i - 1]).total : null, ch = prev == null ? null : s.total - prev;
-    return `<button class="mycard" data-r="${esc(t.id)}"><span class="gbadge g${s.grade}" style="font-size:22px;width:52px;height:52px">${s.grade}</span>
-      <span class="mc-body"><b>${esc(fmtD(t.date))} 촬영 · 분석</b><span class="mute">${t.created ? '분석 ' + esc(fmtDT(t.created)) + ' · ' : ''}${Object.keys(t.views || {}).map(v => VIEWS[v]).join(' · ')}</span><span class="mute">${esc(s.prio.map(p => p.name).slice(0, 2).join(', ') || '특이사항 없음')}</span></span>
-      <span class="mc-score"><b>${s.total}</b>점${ch == null ? '' : `<small style="color:${ch >= 0 ? 'var(--ok)' : 'var(--bad)'}">${ch >= 0 ? '+' : ''}${ch}</small>`}</span></button>`;
+    return `<button class="mycard" data-r="${esc(t.id)}"><span class="mc-dev ${s.counts.dev ? 'on' : ''}"><b>${s.counts.dev}</b><small>편위</small></span>
+      <span class="mc-body"><b>${esc(fmtD(t.date))} 촬영 · 분석</b><span class="mute">${t.created ? '분석 ' + esc(fmtDT(t.created)) + ' · ' : ''}${Object.keys(t.views || {}).map(v => VIEWS[v]).join(' · ')}</span><span class="mute">${esc(s.top.map(i => PATS[i.pat].t).slice(0, 2).join(', ') || '뚜렷한 편위 없음')}</span></span>
+      <span class="mc-score" style="font-size:22px;color:var(--mute)">›</span></button>`;
   }).join('')}</div>` : '<section class="panel"><p class="mute">아직 검사 기록이 없어요. 센터에서 체형분석을 받으면 여기에 나타나요.</p></section>'}
   <p class="mute" style="font-size:12px;margin-top:14px">결과지는 운동 지도용 참고 자료이며 의학적 진단이 아닙니다.</p>`;
   app.querySelectorAll('[data-r]').forEach(b => b.onclick = () => go({ name: 'result', tid: b.dataset.r }));
@@ -609,17 +608,16 @@ async function viewMyTests() {
 /* ---------------- 화면: 회원 이력 ---------------- */
 async function viewMember(id) {
   const m = await loadMember(id); if (!m) return go({ name: 'home' });
-  const rows = m.tests.map((t, i) => ({ t, s: summarize(t), i })).reverse();
+  const rows = m.tests.map((t, i) => ({ t, s: assess(t), i })).reverse();
   app.innerHTML = `
   <section class="panel">
     <div class="row" style="justify-content:space-between;margin-bottom:14px">
       <div><h2 style="margin:0">${esc(m.name)} 님</h2><div class="mute" style="font-size:13px">${esc(memberLine(m))} · 검사 ${m.tests.length}회 · 담당 ${esc(isAdmin() ? trainerName(m.trainerId) : me.name)}</div></div>
       <div class="row">${isAdmin() ? `<select id="trs" style="width:auto" aria-label="담당 트레이너">${trainerOptions(m.trainerId)}</select>` : ''}<button class="ghost sm" id="edm">정보 수정</button><button class="pri" id="re">${m.tests.length ? '이 회원 재검사' : '첫 검사 시작'}</button></div>
     </div>
-    ${rows.length ? `<div style="overflow-x:auto"><table><thead><tr><th>검사일</th><th>등급</th><th>점수</th><th>변화</th><th>주요 항목</th><th></th></tr></thead><tbody>
+    ${rows.length ? `<div style="overflow-x:auto"><table><thead><tr><th>검사일</th><th>편위 관찰</th><th>판단 어려움</th><th>주요 체형 특징</th><th></th></tr></thead><tbody>
     ${rows.map(({ t, s, i }) => {
-      const prev = m.tests[i - 1] ? summarize(m.tests[i - 1]).total : null; const ch = prev == null ? '-' : (s.total - prev > 0 ? '+' : '') + (s.total - prev);
-      return `<tr><td>${esc(t.date)}</td><td><span class="gbadge g${s.grade}">${s.grade}</span></td><td><b>${s.total}</b>점</td><td style="color:${prev == null ? 'inherit' : s.total >= prev ? 'var(--ok)' : 'var(--bad)'}">${ch}</td><td>${esc(s.prio.map(p => p.name).slice(0, 2).join(', ') || '특이사항 없음')}</td><td style="text-align:right;white-space:nowrap"><button class="sm" data-r="${esc(t.id)}">결과지 보기</button> <button class="sm ghost" data-d="${esc(t.id)}" aria-label="검사 삭제">삭제</button></td></tr>`;
+      return `<tr><td>${esc(t.date)}</td><td>${s.counts.dev ? `<span class="ctag c-dev">${s.counts.dev}</span>` : '<span class="ctag c-ok">0</span>'}</td><td>${s.counts.hard}</td><td>${esc(s.top.map(i => PATS[i.pat].t).slice(0, 2).join(', ') || '뚜렷한 편위 없음')}</td><td style="text-align:right;white-space:nowrap"><button class="sm" data-r="${esc(t.id)}">결과지 보기</button> <button class="sm ghost" data-d="${esc(t.id)}" aria-label="검사 삭제">삭제</button></td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="mute">아직 검사 기록이 없어요.</p>'}
     <div class="appbox"><div><b>회원 앱 보기</b><div class="mute" style="font-size:13px">${m.appUid ? `켜짐 · 로그인 연락처 ${esc(fmtPhone(m.phone))}${m.appSet ? ' · ' + esc(fmtDT(m.appSet)) + ' 발급' : ''}` : '회원이 본인 휴대폰에서 결과지를 볼 수 있게 PIN 번호를 만들어 주세요.'}</div></div><button class="sm ${m.appUid ? '' : 'pri'}" id="appk">${m.appUid ? 'PIN 다시 만들기' : 'PIN 만들기'}</button></div>
     <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="ghost sm" id="delm" style="color:var(--bad)">회원 삭제</button></div>
@@ -684,13 +682,19 @@ async function viewCapture(id) {
       <div><h2 style="margin:0">${esc(m.name)} 님 사진 검사</h2><div class="mute" style="font-size:13px">${esc(memberLine(m))}</div></div>
       <div class="row"><label style="flex-direction:row">검사일<input type="date" id="dt" value="${today()}" style="width:auto"></label></div>
     </div>
-    <div class="tips"><b>정확하게 찍는 법</b><span>① 머리부터 발끝까지 다 나오게, 카메라는 <b>배꼽 높이</b>에서 기울이지 말고</span><span>② 2~3m 떨어져서, 몸에 붙는 옷 · 맨발 · 머리카락은 귀 뒤로</span><span>③ 양발은 골반 너비, 팔은 몸에서 살짝 떼고 편하게 서기</span><span>④ 가로로 찍어도 자동으로 세로로 바로 세워요. 빨간 점은 위치를 꼭 확인해 주세요</span></div>
+    <div class="guide"><b>촬영 기준 (매번 똑같이)</b><ol>
+      <li><b>발</b> 골반 너비로 벌리고 발끝은 정면 · 바닥 표시에 맞춰 서기</li>
+      <li><b>체중</b> 양발에 똑같이 싣고, 힘 빼고 평소처럼 자연스럽게</li>
+      <li><b>팔</b> 몸통에서 주먹 하나만큼 살짝 떼기</li>
+      <li><b>카메라</b> 배꼽 높이 · 2.5m 거리 · 기울이지 말고 세로로 (매번 같은 자리)</li>
+      <li><b>전신</b> 머리부터 발끝까지 다 나오게 · 몸에 붙는 옷 · 맨발 · 머리카락은 귀 뒤로</li>
+    </ol><p>조건이 맞지 않거나 몸이 가려지면 그 사진은 분석하지 않고 재촬영을 안내해요.</p></div>
     <div id="ai" class="mute" style="font-size:13px;margin-bottom:10px">AI 자세 인식 준비 중…</div>
     <div class="slots">${Object.entries(VIEWS).map(([v, n]) => `
       <div class="slot" data-v="${v}">
-        <div class="row" style="justify-content:space-between"><b>${n}</b><span class="mute" style="font-size:12px">${v === 'side' ? '옆에서 (발끝이 보이게)' : v === 'front' ? '정면에서' : v === 'bend' ? '선택 · 허리 숙인 채 뒤에서' : '뒤에서'}</span></div>
+        <div class="row" style="justify-content:space-between"><b>${n}</b><span class="mute" style="font-size:12px">${v === 'side' ? '몸 옆면이 카메라를 향하게, 시선은 정면' : v === 'front' ? '카메라를 보고 시선은 정면' : v === 'bend' ? '선택 · 허리 숙인 채 뒤에서' : '카메라에 등을 보이고 시선은 정면'}</span></div>
         <div class="cv"><div class="ph">사진을 올려 주세요</div></div>
-        <div class="row"><label class="btnlike" style="flex:1"><input type="file" accept="image/*" hidden><span class="pseudo">사진 올리기</span></label><button class="sm cam">카메라</button><button class="sm ghost redo" disabled>다시 인식</button></div>
+        <div class="row"><label class="btnlike" style="flex:1"><input type="file" accept="image/*" hidden><span class="pseudo">사진 올리기</span></label><button class="sm cam">카메라</button><button class="sm ghost redo" disabled>다시 인식</button><button class="sm ghost rm" disabled>빼기</button></div>
         <div class="mini"></div>
       </div>`).join('')}</div>
     <div class="dynbox"><div class="row" style="justify-content:space-between"><b>동작 분석 <span class="mute" style="font-weight:400;font-size:12.5px">선택 · 영상</span></b><span class="mute" style="font-size:12px">휴대폰을 세워 고정하고 전신이 다 나오게 찍어 주세요</span></div>
@@ -729,20 +733,23 @@ async function viewCapture(id) {
     let img = null, hi = null, cv = null, drag = null, check = [];
     const updMini = () => {
       const d = draft.views[v]; if (!d) { mini.innerHTML = ''; return; }
-      const r = computeView(v, d.pts, d.w, d.h, m.height);
-      mini.innerHTML = (check.length ? `<div style="color:#ff6b6b;font-weight:700">빨간 점 ${check.length}개는 위치를 확인해 주세요</div>` : '') + Object.entries(r).map(([k, o]) => { const st = status(k, o.v); return `<div><span>${ITEMS[k].name}</span><span><b>${fmtV({ ...ITEMS[k], v: o.v })}</b> <span class="mute" style="font-size:11px">정상 ${ITEMS[k].t[0]}${ITEMS[k].unit} 미만</span> <span class="tag ${ST[st][1]}">${ST[st][0]}</span></span></div>`; }).join('');
+      d.chk = check.slice();
+      const q = quality(v, d.pts, d.w, d.h, d.ai); d.qok = q.ok;
+      if (!q.ok) { mini.innerHTML = `<div class="retake"><b>재촬영 필요</b> · 이 사진은 분석하지 않아요<ul>${q.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>`; return; }
+      const A = assess({ views: { [v]: d }, height: m.height }), its = A.items.filter(i => i.view === v && i.src === 'ai');
+      mini.innerHTML = `<div class="qok">✓ 분석 가능한 사진이에요${check.length ? ` · <span style="color:#ff6b6b">빨간 점 ${check.length}개는 위치를 확인해 주세요</span>` : ''}</div>` + its.map(i => `<div><span>${esc(i.name)}</span>${clsTag(i.cls, i.cls === 'dev' ? i.label : null)}</div>`).join('');
     };
-    const redraw = (active) => { if (img && cv) drawPose(cv, img, v, draft.views[v]?.pts, { edit: true, angles: true, active, check, height: m.height }); };
+    const redraw = (active) => { const d = draft.views[v]; if (img && cv) drawPose(cv, img, v, d?.pts, { edit: true, active, check, bad: d && v !== 'bend' && !quality(v, d.pts, d.w, d.h, d.ai).ok }); };
     const detect = async () => {
       slot.querySelector('.redo').disabled = false;
-      let pts = null; check = [];
+      let pts = null, ai = null; check = []; slot.querySelector('.rm').disabled = false;
       if (v === 'bend') { draft.views[v] = { img: img.src, w: img.naturalWidth, h: img.naturalHeight, pts: defaultPts(v) }; toast('등굽힘: 두 점을 등 양쪽에서 가장 높이 솟은 곳에 맞춰 주세요.', 5000); redraw(); updMini(); refreshSave(); return; }
       try {
         const r = await detectPose(hi || img, v);
-        if (r) { pts = r.pts; check = r.check; if (r.lowVis < 0.5) toast(`${VIEWS[v]}: 가려진 관절이 있어요. 빨간 점과 발·발목 위치를 확인해 주세요.`, 4500); }
+        if (r) { pts = r.pts; check = r.check; ai = { lowVis: Math.round(r.lowVis * 100) / 100, cut: !!r.cut }; }
       } catch (e) { console.error(e); }
-      if (!pts) { pts = defaultPts(v); toast(`${VIEWS[v]}: 사람을 찾지 못했어요. 점을 직접 끌어서 맞춰 주세요.`, 4000); }
-      draft.views[v] = { img: img.src, w: img.naturalWidth, h: img.naturalHeight, pts };
+      if (!pts) { pts = defaultPts(v); ai = { none: true }; }
+      draft.views[v] = { img: img.src, w: img.naturalWidth, h: img.naturalHeight, pts, ...(ai ? { ai } : {}) };
       redraw(); updMini(); refreshSave();
     };
     const setImage = async (source) => {
@@ -765,10 +772,14 @@ async function viewCapture(id) {
     };
     slot.querySelector('input[type=file]').onchange = async e => { const f = e.target.files[0]; if (f) await setImage(f); e.target.value = ''; };
     slot.querySelector('.redo').onclick = () => img && detect();
+    slot.querySelector('.rm').onclick = () => { delete draft.views[v]; img = hi = cv = null; check = []; box.innerHTML = '<div class="ph">사진을 올려 주세요</div>'; mini.innerHTML = ''; slot.querySelector('.rm').disabled = true; slot.querySelector('.redo').disabled = true; refreshSave(); };
     slot.querySelector('.cam').onclick = () => camera(async d => setImage(d));
   }
   $('#save').onclick = async () => {
     const t = { id: uid(), date: $('#dt').value || today(), views: draft.views, memo: '', height: m.height }; if (draft.dyn) t.dyn = draft.dyn;
+    const bad = Object.entries(draft.views).filter(([v, d]) => !quality(v, d.pts, d.w, d.h, d.ai).ok);
+    if (bad.length) { toast(`${bad.map(([v]) => VIEWS[v]).join(', ')} 사진은 재촬영이 필요해요. 다시 찍거나 '빼기'를 눌러 주세요.`, 5000); return; }
+    for (const d of Object.values(draft.views)) delete d.qok;
     if (JSON.stringify(t).length > 950000) { toast('사진 용량이 너무 커요. 사진을 다시 올려 주세요.', 4000); return; }
     $('#save').disabled = true; $('#save').textContent = '저장 중…';
     try { await addTest(m, t); } catch (e) { console.error(e); toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.', 4000); $('#save').disabled = false; $('#save').textContent = '분석 완료 · 결과지 보기'; return; }
@@ -799,7 +810,7 @@ async function camera(onShot) {
 }
 
 /* ---------------- 결과 이미지 (카톡·SNS 공유용) ---------------- */
-async function shareResult(m, t, S, P) {
+async function shareResult(m, t, A) {
   toast('이미지를 만드는 중…');
   const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
   const grd = g.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, '#2a1d15'); grd.addColorStop(.35, '#1d1d1d'); grd.addColorStop(1, '#151515'); g.fillStyle = grd; g.fillRect(0, 0, W, H);
@@ -807,135 +818,118 @@ async function shareResult(m, t, S, P) {
   try { const lg = await loadImg('img/logo-hex.png'); g.drawImage(lg, 60, 50, 110, 110 * lg.height / lg.width); } catch { }
   g.fillStyle = '#f26a2e'; g.font = F(800, 30); g.fillText('BE:MOVE GYM 체형분석 결과', 200, 92);
   g.fillStyle = '#fff'; g.font = F(900, 64); g.fillText(`${m.name} 님`, 200, 170);
-  g.fillStyle = '#aaa'; g.font = F(500, 28); g.fillText(`${fmtD(t.date)} 촬영 · ${memberLine(m)}`, 200, 214);
-  // 등급 링
-  const col = { A: '#4cc38a', B: '#9bd35a', C: '#f2b632', D: '#ef5b5b' }[S.grade] || '#aaa', cx = W - 150, cy = 140;
-  g.lineWidth = 18; g.strokeStyle = '#2f2f2f'; g.beginPath(); g.arc(cx, cy, 82, 0, Math.PI * 2); g.stroke();
-  g.strokeStyle = col; g.lineCap = 'round'; g.beginPath(); g.arc(cx, cy, 82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (S.total || 0) / 100); g.stroke();
-  g.fillStyle = col; g.font = F(900, 80); g.textAlign = 'center'; g.fillText(S.grade, cx, cy + 22); g.fillStyle = '#ccc'; g.font = F(600, 24); g.fillText(`${S.total}점${P ? ` (${S.total - P.total >= 0 ? '+' : ''}${S.total - P.total})` : ''}`, cx, cy + 58); g.textAlign = 'left';
-  // 사진 3장
-  const vs = ['front', 'side', 'back'].filter(v => t.views[v]), pw = (W - 120 - (vs.length - 1) * 20) / Math.max(1, vs.length), ph = pw * 4 / 3, py = 270;
+  g.fillStyle = '#aaa'; g.font = F(500, 28); g.fillText(`${fmtD(t.date)} 촬영 · 정상 ${A.counts.ok} · 편위 ${A.counts.dev} · 판단 어려움 ${A.counts.hard}`, 200, 214);
+  const vs = ['front', 'side', 'back'].filter(v => t.views[v]), pw = (W - 120 - (vs.length - 1) * 20) / Math.max(1, vs.length), ph = pw * 4 / 3, py = 260;
   for (let i = 0; i < vs.length; i++) {
-    const v = vs[i], d = t.views[v], img = await loadImg(d.img), oc = document.createElement('canvas'); drawPose(oc, img, v, d.pts, { height: t.height });
+    const v = vs[i], d = t.views[v], img = await loadImg(d.img), oc = document.createElement('canvas'); drawPose(oc, img, v, d.pts, { cls: drawCls(A, v), bad: !A.vq[v]?.ok });
     const x = 60 + i * (pw + 20), s = Math.min(pw / oc.width, ph / oc.height), dw = oc.width * s, dh = oc.height * s;
     g.fillStyle = '#000'; g.fillRect(x, py, pw, ph); g.drawImage(oc, x + (pw - dw) / 2, py + (ph - dh) / 2, dw, dh);
-    g.fillStyle = '#000000b0'; g.fillRect(x, py + ph - 44, pw, 44); g.fillStyle = '#fff'; g.font = F(700, 24); g.fillText(`${VIEWS[v]}  ${S.byView[v] ?? '-'}점`, x + 14, py + ph - 14);
+    g.fillStyle = '#000000b0'; g.fillRect(x, py + ph - 44, pw, 44); g.fillStyle = '#fff'; g.font = F(700, 24); g.fillText(VIEWS[v], x + 14, py + ph - 14);
   }
-  // 우선 관리 항목
-  let y = py + ph + 60; g.fillStyle = '#fff'; g.font = F(800, 34); g.fillText('우선 관리 항목', 60, y); y += 20;
-  const items = S.prio.length ? S.prio : [];
-  for (const i of items) { y += 56; g.fillStyle = '#2a2a2a'; g.fillRect(60, y - 38, W - 120, 48); g.fillStyle = ST[i.st][2].startsWith('var') ? (i.st === 'bad' ? '#ef5b5b' : '#f2b632') : ST[i.st][2]; g.fillRect(60, y - 38, 8, 48); g.fillStyle = '#fff'; g.font = F(700, 28); g.fillText(i.name, 84, y - 4); g.textAlign = 'right'; g.fillText(`${fmtV(i)}  ${ST[i.st][0]}`, W - 80, y - 4); g.textAlign = 'left'; }
-  if (!items.length) { y += 56; g.fillStyle = '#4cc38a'; g.font = F(700, 30); g.fillText('모든 항목이 정상 범위예요!', 60, y); }
-  g.fillStyle = '#888'; g.font = F(500, 22); g.fillText('사진 속 관절 위치로 계산한 운동 지도용 참고 자료이며 의학적 진단이 아닙니다.', 60, H - 50);
+  let y = py + ph + 64; g.fillStyle = '#fff'; g.font = F(800, 34); g.fillText('주요 체형 특징', 60, y); y += 14;
+  for (const i of A.top.slice(0, 4)) { y += 54; g.fillStyle = '#2a2a2a'; g.fillRect(60, y - 38, W - 120, 46); g.fillStyle = '#ff8a3d'; g.fillRect(60, y - 38, 8, 46); g.fillStyle = '#fff'; g.font = F(700, 27); g.fillText(PATS[i.pat].t, 84, y - 6); }
+  if (!A.top.length) { y += 54; g.fillStyle = '#4cc38a'; g.font = F(700, 30); g.fillText('뚜렷한 정렬 편위가 관찰되지 않았어요', 60, y); }
+  const line = (label, arr, col) => { if (!arr.length) return; y += 58; g.fillStyle = col; g.font = F(800, 24); g.fillText(label, 60, y); g.fillStyle = '#ddd'; g.font = F(500, 23); let tx = arr.map(k => MUS[k].replace(/\(.*?\)/, '').trim() + '(' + (MUS[k].match(/\((.*?)\)/)?.[1] || '') + ')').join(', '); while (g.measureText(tx).width > W - 340 && tx.includes(',')) tx = tx.slice(0, tx.lastIndexOf(',')) + ' 외'; g.fillText(tx, 270, y); };
+  line('약화 가능성', A.weak, '#4f8ff7'); line('과활성화 가능성', A.over, '#ef5b5b');
+  g.fillStyle = '#888'; g.font = F(500, 21); g.fillText('사진 속 관절 위치를 바탕으로 한 운동 지도용 참고 자료입니다. 근육 상태는 기능평가로 확인하며 의학적 진단이 아닙니다.', 60, H - 46);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .9)), name = `체형분석_${m.name}_${t.date}.jpg`;
   const file = new File([blob], name, { type: 'image/jpeg' });
   try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `${m.name} 님 체형분석 결과` }); return; } } catch (e) { if (e.name === 'AbortError') return; }
-  const u = URL.createObjectURL(blob), aEl = document.createElement('a'); aEl.href = u; aEl.download = name; document.body.append(aEl); aEl.click(); aEl.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   toast('결과 이미지를 저장했어요.');
 }
-
-/* ---------------- 화면: 결과지 ---------------- */
+const clsTag = (cls, label) => `<span class="ctag ${CLS[cls].c}">${esc(label || CLS[cls].s)}</span>`;
+const musChip = (k, kind) => { const [en, ko] = [MUS[k].replace(/\(.*\)$/, ''), MUS[k].match(/\((.*)\)$/)?.[1] || '']; return `<span class="mchip m-${kind}"><b>${esc(ko)}</b><small>${esc(en)}</small></span>`; };
 async function viewResult(id, tid) {
   const m = await loadMember(id); const ti = m?.tests.findIndex(t => t.id === tid); if (!m || ti < 0) return go({ name: 'home' });
-  const t = m.tests[ti], S = summarize(t), prevT = m.tests[ti - 1], P = prevT ? summarize(prevT) : null;
-  const G = S.grade, gc = GRADE_COL[G] || 'var(--mute)';
-  const ringPct = (S.total || 0) / 100, C = 2 * Math.PI * 52;
-  const partsHtml = Object.entries(PARTS).map(([pk, pn]) => {
-    const l = S.list.filter(i => i.part === pk); if (!l.length) return '';
-    const sc = strictScore(l), col = sc >= 78 ? 'var(--ok)' : sc >= 55 ? 'var(--warn)' : 'var(--bad)';
-    const risks = [...new Set(l.filter(i => i.st !== 'ok').flatMap(i => PAT[i.pat]?.risk || []))].slice(0, 4);
-    return `<div class="part" style="border-top-color:${col}"><div class="row" style="justify-content:space-between"><b>${pn}</b><span><b style="font-size:20px">${sc}</b><span class="mute">점</span></span></div>
-      <div class="bar" style="margin:6px 0 10px"><i style="width:${sc}%;background:${col}"></i></div>
-      ${l.map(i => `<div class="it"><span class="tag ${ST[i.st][1]}">${ST[i.st][0]}</span>${esc(i.name)}</div>`).join('')}
-      <p class="mute" style="font-size:12.5px;margin:8px 0 0">주의할 질환·불편: ${esc(risks.join(', ') || '현재 특별한 소견 없음')}</p></div>`;
-  }).join('');
-  const marks = muscleMarks(S.patterns);
+  const t = m.tests[ti], A = assess(t), prevT = m.tests[ti - 1], PA = prevT ? assess(prevT) : null;
+  const staff = !isMember(), main = ['front', 'side', 'back'];
+  const photo = v => t.views[v] ? `<div class="sph"><canvas data-v="${v}"></canvas><span class="sph-c">${VIEWS[v]}${A.vq[v]?.ok ? '' : ' · 재촬영 필요'}</span></div>` : `<div class="sph sph-none"><span>${VIEWS[v]}<br>사진 없음</span></div>`;
+  const topHtml = A.top.length ? A.top.map((i, n) => `<li><span class="num">${n + 1}</span><div><b>${esc(PATS[i.pat].t)}</b><small>${VIEWS[i.view]} · ${esc(i.by === 'trainer' ? '트레이너 육안 확인' : i.ev)}</small></div></li>`).join('') : '<li class="none">뚜렷한 정렬 편위가 관찰되지 않았어요.<br><small>지금 정렬을 유지하는 운동을 이어 가세요.</small></li>';
+  const chips = (arr, kind, n = 6) => arr.length ? arr.slice(0, n).map(k => musChip(k, kind)).join('') + (arr.length > n ? `<span class="mute" style="font-size:12px">외 ${arr.length - n}</span>` : '') : '<span class="mute" style="font-size:12.5px">해당 없음</span>';
+  const pendingNote = staff && A.pending ? `<span class="ctag c-pend">트레이너 확인 전 ${A.pending}</span>` : '';
   app.innerHTML = `
-  <div class="noprint row" style="justify-content:space-between;margin-bottom:12px">
+  <div class="noprint row" style="justify-content:space-between;margin-bottom:10px">
     <button class="ghost sm" id="back">‹ ${isMember() ? '내 기록 목록' : esc(m.name) + ' 님 이력'}</button>
-    <div class="row">${isMember() ? '' : '<button class="sm" id="edit">사진·점 다시 보기</button>'}<button class="sm" id="shr">이미지 저장·공유</button><button class="sm" id="prt">인쇄 / PDF</button>${isMember() ? '' : '<button class="pri sm" id="re">재검사</button>'}</div>
+    <div class="row">${staff ? '<button class="sm" id="edit">사진·점 다시 보기</button>' : ''}<button class="sm" id="shr">이미지 저장·공유</button><button class="sm" id="prt">인쇄 / PDF</button>${staff ? '<button class="pri sm" id="re">재검사</button>' : ''}</div>
   </div>
-  <div class="rhead"><div><div class="eyebrow">BE:MOVE GYM 체형분석 결과지</div><h2 style="margin:2px 0 0;font-size:26px">${esc(m.name)} 님</h2></div><div class="mute" style="font-size:13px">촬영일 ${esc(fmtD(t.date))}${t.created ? ' · 분석 ' + esc(fmtDT(t.created)) : ''} · ${esc(memberLine(m))}</div></div>
-  <div class="rtop">
-    <div class="photos" style="grid-template-columns:repeat(${t.views.bend ? 4 : 3},minmax(0,1fr))">${Object.entries(VIEWS).filter(([v]) => v !== 'bend' || t.views.bend).map(([v, n]) => `<div class="photo"><div class="cap"><span>${n}</span><span></span></div>${t.views[v] ? `<canvas data-v="${v}"></canvas>` : '<div class="mute" style="aspect-ratio:3/4;display:grid;place-items:center;font-size:13px">사진 없음</div>'}<div class="foot"><b>${n}</b>${S.byView[v] != null ? `<span class="row" style="gap:8px"><span class="mute" style="font-size:13px">${S.byView[v]}점</span><span class="gbadge g${grade(S.byView[v])}">${grade(S.byView[v])}</span></span>` : ''}</div></div>`).join('')}</div>
-    <div class="side">
-      <div class="panel ring"><b>종합 자세 등급</b>
-        <svg viewBox="0 0 120 120" width="150" style="margin:8px 0"><circle cx="60" cy="60" r="52" fill="none" stroke="#1d1d1d" stroke-width="10"/><circle cx="60" cy="60" r="52" fill="none" stroke="${gc}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C * ringPct} ${C}" transform="rotate(-90 60 60)"/><text x="60" y="66" text-anchor="middle" font-size="40" font-weight="900" fill="${gc}" font-family="Pretendard,sans-serif">${G}</text><text x="60" y="88" text-anchor="middle" font-size="11" fill="#aaa">${S.total ?? '-'} / 100</text></svg>
-        <b style="font-size:14px">${GRADE_TXT[G] || ''}</b><span class="mute" style="font-size:12.5px">정상 ${S.counts.ok} · 주의 ${S.counts.warn} · 위험 ${S.counts.bad}${P ? ` · 지난 검사 ${P.total}점 → <b style="color:${S.total >= P.total ? 'var(--ok)' : 'var(--bad)'}">${S.total - P.total >= 0 ? '+' : ''}${S.total - P.total}</b>` : ''}</span>
-      </div>
-      <div class="panel"><b>우선 관리 항목</b>
-        ${S.prio.length ? S.prio.map(i => `<div style="margin-top:10px"><div class="row" style="justify-content:space-between;font-size:13.5px"><span>${esc(i.name)}</span><b>${i.pct}%</b></div><div class="bar"><i style="width:${i.pct}%;background:${ST[i.st][2]}"></i></div></div>`).join('') + '<p class="mute" style="font-size:12px;margin:10px 0 0">%는 기준에서 벗어난 정도(센터 자체 기준)</p>' : '<p class="mute">모든 항목이 정상 범위예요.</p>'}
-      </div>
-      <div class="panel" style="font-size:13px"><b>등급 기준</b>
-        ${Object.entries(GRADE_TXT).map(([g, tx]) => `<div><b style="color:${GRADE_COL[g]}">${g}</b> ${tx}</div>`).join('')}
-        <p class="mute" style="font-size:12px;margin:6px 0 0">A 90점 이상 · B 78점 이상 · C 62점 이상 · D 그 아래. 주의·위험 항목마다 점수를 더 깎는 엄격 기준입니다.</p>
-      </div>
+  <section class="sum">
+    <div class="sum-head"><div><div class="eyebrow">BE:MOVE GYM 체형분석 결과지</div><h2>${esc(m.name)} 님 <small class="mute">${esc(fmtD(t.date))} 촬영 · ${esc(memberLine(m))}</small></h2></div>
+      <div class="sum-cnt">${clsTag('ok', '정상 ' + A.counts.ok)}${clsTag('dev', '편위 관찰 ' + A.counts.dev)}${clsTag('hard', '판단 어려움 ' + A.counts.hard)}${A.counts.na ? clsTag('na', '측정 불가 ' + A.counts.na) : ''}${pendingNote}</div></div>
+    <div class="sum-grid">
+      <div><div class="sum-ph">${main.map(photo).join('')}</div><div class="sum-c" style="margin-top:12px"><h3><i>E</i> 우선 개선 방향</h3><ul class="dots">${(A.plan.goals.length ? A.plan.goals : ['현재 정렬 유지']).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div></div>
+      <div class="sum-c"><h3><i>B</i> 주요 체형 특징</h3><ol class="toplist">${topHtml}</ol></div>
+      <div class="sum-c"><h3><i>C</i> 근육 기능 <span class="mute">사진 기반 추정</span></h3>
+        <div class="mk"><b class="kb">약화 가능성</b><div class="chips">${chips(A.weak, 'weak')}</div></div>
+        <div class="mk"><b class="kr">과활성화 가능성</b><div class="chips">${chips(A.over, 'over')}</div></div>
+        ${A.check.length ? `<div class="mk"><b class="kg">추가 기능평가 필요</b><div class="chips">${chips(A.check, 'chk')}</div></div>` : ''}
+        <h3 style="margin-top:12px"><i>E</i> 추천 기능평가</h3><ul class="dots">${(A.plan.tests.length ? A.plan.tests.slice(0, 3) : ['정기 재촬영으로 변화 확인']).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
     </div>
-  </div>
+    <p class="sum-foot">사진 속 관절 위치로 정렬을 비교한 참고 자료예요. 근육의 실제 근력·긴장도는 사진으로 확정할 수 없어 '가능성'으로 표시하며, 트레이너의 신체검사·기능평가로 확인합니다.</p>
+  </section>
 
-  <section class="panel sec"><h2>사진 보는 법</h2><p class="mute" style="font-size:13px;margin:0">사진 위 숫자는 각 항목의 측정 각도예요. 흰 점선은 수평·수직 기준선이고, 색깔 선이 실제 몸의 선이에요(초록 정상 · 노랑 주의 · 빨강 위험). ▼ 표시는 더 낮은 쪽, ◀ ▶ 는 사진에서 보이는 방향이에요.</p></section>
+  <section class="panel sec"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">A. 신체 정렬 분석</h2><div class="tabs noprint" id="tabs">${[...main, ...(t.views.bend ? ['bend'] : [])].map((v, n) => `<button data-f="${v}" class="${n ? '' : 'on'}">${VIEWS[v]}</button>`).join('')}<button data-f="all">전체</button></div></div>
+    <div class="legend">${['ok', 'dev', 'hard', 'na'].map(k => `${clsTag(k)}<span class="mute">${k === 'ok' ? '정상 범위로 관찰됨' : k === 'dev' ? '정렬의 비대칭 또는 편위가 관찰됨' : k === 'hard' ? '사진만으로 판단하기 어려움' : '사진이 없거나 재촬영 필요'}</span>`).join('')}</div>
+    <div id="align"></div>
+    ${staff ? '<p class="mute" style="font-size:12.5px;margin:8px 0 0">AI는 관절점으로 볼 수 있는 항목만 판정해요. 사진으로 볼 수 없는 항목(견갑골, 흉추·요추 곡선, 골반 경사 등)은 트레이너가 직접 보고 오른쪽에서 골라 주세요. 고른 내용이 결과지에 바로 반영돼요.</p>' : ''}</section>
 
-  <section class="panel sec"><h2>부위별 상태</h2><div class="parts">${partsHtml}</div></section>
+  <section class="panel sec"><h2>C. 근육 기능 분석</h2>
+    <div class="mus3">
+      <div><h4 class="kb">약화 또는 기능 저하 가능성</h4>${A.weak.length ? A.weak.map(k => `<div class="mrow">${musChip(k, 'weak')}<small class="mute">${esc(A.pats.filter(p => PATS[p].weak.includes(k)).map(p => PATS[p].t).join(', '))}</small></div>`).join('') : '<p class="mute">해당 없음</p>'}</div>
+      <div><h4 class="kr">과활성화 또는 긴장 증가 가능성</h4>${A.over.length ? A.over.map(k => `<div class="mrow">${musChip(k, 'over')}<small class="mute">${esc(A.pats.filter(p => PATS[p].over.includes(k)).map(p => PATS[p].t).join(', '))}</small></div>`).join('') : '<p class="mute">해당 없음</p>'}</div>
+      <div><h4 class="kg">추가 기능평가 필요</h4>${A.check.map(k => `<div class="mrow">${musChip(k, 'chk')}<small class="mute">약화·과활성화 양쪽 소견이 겹쳐 검사로 확인</small></div>`).join('')}${A.tests.length ? `<ul class="dots">${A.tests.slice(0, 8).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="mute">해당 없음</p>'}</div>
+    </div>
+    <p class="mute" style="font-size:12.5px;margin:10px 0 0">사진으로는 근육의 실제 근력이나 긴장도를 확진할 수 없어요. 위 목록은 관찰된 정렬에서 흔히 함께 나타나는 근육 패턴이며, 도수근력·길이 검사로 확인이 필요해요.</p></section>
 
-  <section class="panel sec"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0">항목별 자세 분석</h2><div class="tabs noprint" id="tabs"><button class="on" data-f="all">전체</button>${Object.entries(VIEWS).filter(([v]) => v !== 'bend' || t.views.bend).map(([v, n]) => `<button data-f="${v}">${n}</button>`).join('')}</div></div>
-    <div class="items" id="items"></div></section>
+  ${A.top.length ? `<section class="panel sec"><h2>D. 해부학적 비교</h2><p class="mute" style="font-size:13px;margin:0 0 10px">정상 정렬과 관찰된 정렬 경향을 비교한 도식 그림이에요. <span style="color:#ef5b5b">빨강</span> 과활성화 가능성 · <span style="color:#4f8ff7">파랑</span> 약화 가능성 · 노란 점은 관절 기준점 · 하늘색 점선은 기준 수직선이에요. 좌우 그림은 사진과 같은 방향이에요.</p>
+    <div class="anats">${A.top.slice(0, 4).map(i => anatomyPair(i.pat, i.dir || 1)).join('')}</div></section>` : ''}
+
+  <section class="panel sec"><h2>E. 운동 방향 제안</h2><div class="plan">
+    <div><h4>우선 개선할 신체 정렬</h4><ul class="dots">${(A.plan.goals.length ? A.plan.goals : ['현재 정렬 유지']).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+    <div><h4>추천 기능평가</h4><ul class="dots">${(A.plan.tests.length ? A.plan.tests : ['정기 재촬영으로 변화 확인']).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+    <div><h4>추천 운동 방향</h4><ul class="dots">${(A.plan.ex.length ? A.plan.ex : ['전신 근력·유연성 운동 유지']).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+    <div><h4>주의해야 할 움직임</h4><ul class="dots">${(A.plan.avoid.length ? A.plan.avoid : ['특별히 피할 동작 없음']).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+  </div></section>
+
+  ${PA ? `<section class="panel sec"><h2>전·후 비교 <span class="mute" style="font-size:13px">${esc(fmtD(prevT.date))} → ${esc(fmtD(t.date))}</span></h2>
+    <div class="ba">${main.filter(v => t.views[v] && prevT.views[v]).map(v => `<div class="ba-row"><b>${VIEWS[v]}</b><div class="ba-pair"><figure><canvas data-ba="prev" data-v="${v}"></canvas><figcaption>${esc(fmtD(prevT.date))}</figcaption></figure><span class="ba-arrow">→</span><figure><canvas data-ba="cur" data-v="${v}"></canvas><figcaption>${esc(fmtD(t.date))}</figcaption></figure></div></div>`).join('')}</div>
+    <div class="ba-sum ba-list">${(() => { const ch = A.items.map(i => { const o = PA.items.find(x => x.k === i.k); return o && o.cls !== i.cls && o.cls !== 'na' && i.cls !== 'na' ? { i, o } : null; }).filter(Boolean); return ch.length ? ch.map(({ i, o }) => `<div class="bach"><span>${esc(i.name)}</span>${clsTag(o.cls, o.label)}<span class="mute">→</span>${clsTag(i.cls, i.label)}</div>`).join('') : '<span class="mute" style="font-size:13px">판정이 바뀐 항목이 없어요.</span>'; })()}</div></section>` : ''}
 
   ${t.dyn ? `<section class="panel sec"><h2>동작 분석</h2><p class="mute" style="font-size:13px;margin:0 0 12px">영상의 매 장면에서 관절 위치를 찾아 움직이는 동안의 정렬을 측정했어요. ◀ ▶ 는 사진에서 보이는 방향이에요.</p>${dynHtml(t.dyn)}</section>` : ''}
 
-  ${P ? `<section class="panel sec"><h2>전·후 사진 비교 <span class="mute" style="font-size:13px">${esc(fmtD(prevT.date))} → ${esc(fmtD(t.date))}</span></h2>
-    <div class="ba">${Object.entries(VIEWS).filter(([v]) => t.views[v] && prevT.views[v]).map(([v, n]) => `<div class="ba-row"><b>${n}</b><div class="ba-pair"><figure><canvas data-ba="prev" data-v="${v}"></canvas><figcaption>${esc(fmtD(prevT.date))} · ${P.byView[v] ?? '-'}점</figcaption></figure><span class="ba-arrow">→</span><figure><canvas data-ba="cur" data-v="${v}"></canvas><figcaption>${esc(fmtD(t.date))} · <b>${S.byView[v] ?? '-'}점</b></figcaption></figure></div></div>`).join('')}</div>
-    <div class="ba-sum">${(() => { const better = S.list.filter(i => { const o = P.list.find(x => x.key === i.key); return o && Math.abs(i.v) < Math.abs(o.v) - 0.3; }), worse = S.list.filter(i => { const o = P.list.find(x => x.key === i.key); return o && Math.abs(i.v) > Math.abs(o.v) + 0.3; }); return `<span class="tag t-ok">좋아진 항목 ${better.length}개</span> <span class="tag t-bad">나빠진 항목 ${worse.length}개</span> <span class="mute" style="font-size:13px">종합 ${P.total}점 → <b>${S.total}점</b> · 등급 ${P.grade} → <b>${S.grade}</b></span>`; })()}</div></section>` : ''}
+  ${staff ? `<section class="panel sec"><h2>트레이너 메모</h2><textarea id="memo" rows="3" placeholder="상담 내용, 통증 부위, 기능평가 결과, 다음 목표 등을 적어 두세요.">${esc(t.memo || '')}</textarea><div class="row noprint" style="justify-content:flex-end;margin-top:8px"><span class="mute" id="ms" style="font-size:12.5px"></span></div></section>` : (t.memo ? `<section class="panel sec"><h2>트레이너 메모</h2><p style="white-space:pre-wrap;margin:0">${esc(t.memo)}</p></section>` : '')}
+  <p class="mute" style="font-size:12px;margin-top:14px">이 결과지는 사진 속 관절 위치로 정렬을 비교한 운동 지도용 참고 자료이며 의학적 진단이 아닙니다. 통증이 있거나 차이가 크면 전문 의료진과 상담하세요.</p>`;
 
-  ${P ? `<section class="panel sec"><h2>지난 검사와 비교 <span class="mute" style="font-size:13px">${esc(prevT.date)} → ${esc(t.date)}</span></h2><div style="overflow-x:auto"><table class="cmp"><thead><tr><th>항목</th><th>지난 검사</th><th>이번 검사</th><th>변화</th></tr></thead><tbody>
-    ${S.list.map(i => { const o = P.list.find(x => x.key === i.key); if (!o) return ''; const d = Math.abs(i.v) - Math.abs(o.v); const better = d < -0.05, worse = d > 0.05; return `<tr><td>${esc(i.name)}</td><td>${fmtV(o)} <span class="tag ${ST[o.st][1]}">${ST[o.st][0]}</span></td><td>${fmtV(i)} <span class="tag ${ST[i.st][1]}">${ST[i.st][0]}</span></td><td class="${better ? 'up' : worse ? 'down' : ''}">${better ? '좋아짐' : worse ? '나빠짐' : '비슷함'}</td></tr>`; }).join('')}</tbody></table></div></section>` : ''}
-
-  <section class="panel sec"><h2>근육 상태 예상</h2>
-    ${S.patterns.length ? `<div class="musc"><div class="panel" style="background:var(--card);display:grid;grid-template-columns:1fr 1fr;gap:6px;text-align:center;align-content:start"><div>${bodySvg('front', marks)}<div class="mute" style="font-size:12px">앞</div></div><div>${bodySvg('back', marks)}<div class="mute" style="font-size:12px">뒤</div></div><div style="grid-column:1/-1;font-size:12px" class="mute"><span style="color:#ef5b5b">●</span> 짧아지기 쉬운 근육 <span style="color:#5b8def">●</span> 약해지기 쉬운 근육</div></div>
-      <div style="display:grid;gap:8px">${S.patterns.map(p => { const d = PAT[p.key]; return `<div class="pat"><b>${esc(d.t)}</b><div class="tg">${d.tight.map(x => `<span class="tag t-tight">짧아짐 · ${esc(x)}</span>`).join('')}${d.weak.map(x => `<span class="tag t-weak">약해짐 · ${esc(x)}</span>`).join('')}</div></div>`; }).join('')}
-      <p class="mute" style="font-size:12.5px;margin:0">이런 자세에서 흔히 보이는 근육 패턴입니다. 실제 근육 상태는 움직임 검사로 함께 확인하세요.</p></div></div>` : '<p class="mute">눈에 띄는 불균형 패턴이 없어요.</p>'}
-  </section>
-
-  <section class="panel sec"><h2>맞춤 운동 처방</h2>
-    ${S.patterns.length ? `<div class="rx">${S.patterns.map(p => { const d = PAT[p.key]; return `<div class="c"><div class="row" style="justify-content:space-between;align-items:start;flex-wrap:nowrap"><h4>${esc(d.t)}</h4><span class="tag ${ST[p.st][1]}">${ST[p.st][0]}</span></div>
-      ${d.rel.length ? `<div class="k">풀어 주기</div><ul>${d.rel.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-      ${d.str.length ? `<div class="k">강화하기</div><ul>${d.str.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-      ${d.hab.length ? `<div class="k">생활 습관</div><ul>${d.hab.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`; }).join('')}</div>` : '<p class="mute">지금 자세를 유지하는 전신 운동을 이어 가세요.</p>'}
-  </section>
-
-  <section class="panel sec"><h2>측정 기준표</h2><div style="overflow-x:auto"><table class="cmp"><thead><tr><th>항목</th><th>측정 방법</th><th>정상</th><th>주의</th><th>위험</th><th>이번 결과</th></tr></thead><tbody>
-    ${S.list.map(i => `<tr><td><b>${esc(i.name)}</b><div class="mute" style="font-size:11.5px">${VIEWS[i.view]}</div></td><td style="font-size:12.5px">${esc(i.how || '')}</td><td>${i.t[0]}${i.unit} 미만</td><td>${i.t[0]}~${i.t[1]}${i.unit}</td><td>${i.t[1]}${i.unit} 이상</td><td><b>${fmtV(i)}</b> <span class="tag ${ST[i.st][1]}">${ST[i.st][0]}</span></td></tr>`).join('')}
-    </tbody></table></div><p class="mute" style="font-size:12px;margin:8px 0 0">사진의 관절 위치로 계산한 센터 자체 기준이에요. 일반적인 자세 평가 기준(어깨·골반 수평 차이 1.5° 미만, 귀-어깨 수직 정렬, 무릎 일직선 등)을 바탕으로 정했어요.</p></section>
-
-  ${isMember() ? '' : `<section class="panel sec"><h2>트레이너 메모</h2><textarea id="memo" rows="3" placeholder="상담 내용, 통증 부위, 다음 목표 등을 적어 두세요.">${esc(t.memo || '')}</textarea><div class="row noprint" style="justify-content:flex-end;margin-top:8px"><span class="mute" id="ms" style="font-size:12.5px"></span></div></section>`}
-  <p class="mute" style="font-size:12px;margin-top:14px">이 결과지는 사진 속 관절 위치로 계산한 운동 지도용 참고 자료이며 의학적 진단이 아닙니다. 통증이 있거나 차이가 크면 전문 의료진과 상담하세요.</p>`;
-
-  // 사진
-  for (const c of app.querySelectorAll('.photo canvas')) { const v = c.dataset.v, d = t.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { height: t.height })); }
-  // 전·후 비교 사진
-  for (const c of app.querySelectorAll('canvas[data-ba]')) { const tt = c.dataset.ba === 'prev' ? prevT : t, v = c.dataset.v, d = tt.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { height: tt.height })); }
-  $('#shr').onclick = () => shareResult(m, t, S, P);
-  // 항목 카드
-  const drawItems = f => {
-    $('#items').innerHTML = S.list.filter(i => f === 'all' || i.view === f).map(i => {
-      const [t1, t2] = i.t, max = t2 * 1.6, a = Math.min(Math.abs(i.v), max), pat = PAT[i.pat];
-      return `<div class="item" style="border-left-color:${ST[i.st][2]}">
-        <div class="row" style="justify-content:space-between;align-items:start;flex-wrap:nowrap"><div><b>${esc(i.name)}</b> <span class="tag ${ST[i.st][1]}">${ST[i.st][0]}</span><div class="mute" style="font-size:12px">${VIEWS[i.view]} · ${PARTS[i.part]}</div></div><span class="val">${fmtV(i)}</span></div>
-        <div><div class="gauge"><span style="width:${t1 / max * 100}%;background:var(--ok)"></span><span style="width:${(t2 - t1) / max * 100}%;background:var(--warn)"></span><span style="flex:1;background:var(--bad)"></span><em style="left:${a / max * 100}%"></em></div>
-        <div class="glab" style="margin-top:4px"><span>정상</span><span>${t1}${i.unit}</span><span>주의</span><span>${t2}${i.unit}</span><span>위험</span></div></div>
-        <div style="font-size:13.5px">${esc(i.desc)}</div>
-        <div class="norm"><span><b>정상</b> ${t1}${i.unit} 미만</span><span><b>주의</b> ${t1}~${t2}${i.unit}</span><span><b>위험</b> ${t2}${i.unit} 이상</span></div>
-        <div class="mute" style="font-size:12px">측정: ${esc(i.how || '')}</div>
-        ${i.st === 'ok' ? `<div style="font-size:13px;border-top:1px solid #444;padding-top:8px">정상 기준 ${t1}${i.unit} 미만 · 지금 상태를 유지하세요.</div>` : pat ? `<div style="font-size:13px;border-top:1px solid #444;padding-top:8px"><b>몸에 주는 영향</b><div class="mute">${esc(pat.eff)}</div><b style="display:block;margin-top:6px">이 상태가 이어지면 생길 수 있는 문제</b><div class="tg" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:4px">${pat.risk.map(x => `<span class="tag t-bad">${esc(x)}</span>`).join('')}</div></div>` : ''}
-      </div>`;
+  for (const c of app.querySelectorAll('.sph canvas')) { const v = c.dataset.v, d = t.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { cls: drawCls(A, v), bad: !A.vq[v]?.ok })); }
+  for (const c of app.querySelectorAll('canvas[data-ba]')) { const pv = c.dataset.ba === 'prev', tt = pv ? prevT : t, AA = pv ? PA : A, v = c.dataset.v, d = tt.views[v]; loadImg(d.img).then(img => drawPose(c, img, v, d.pts, { cls: drawCls(AA, v), bad: !AA.vq[v]?.ok })); }
+  const drawAlign = f => {
+    const vs = f === 'all' ? Object.keys(VIEWS) : [f];
+    $('#align').innerHTML = vs.map(v => {
+      const its = A.items.filter(i => i.view === v); if (!its.length) return '';
+      const q = A.vq[v];
+      return `${f === 'all' ? `<h4 style="margin:14px 0 6px">${VIEWS[v]}</h4>` : ''}${q && !q.ok ? `<div class="retake"><b>재촬영 필요</b> · ${q.reasons.map(esc).join(' · ')}</div>` : ''}
+      <div class="atab">${its.map(i => `<div class="arow"><div class="an"><b>${esc(i.name)}</b><small class="mute">${i.src === 'ai' ? 'AI 관절점' : '트레이너 육안'}${i.by === 'trainer' && i.src === 'ai' ? ' → 트레이너 확인' : ''}</small></div>
+        <div class="ac">${clsTag(i.cls, i.cls === 'dev' ? i.label : null)}</div>
+        <div class="ae">${esc(i.ev)}${i.src === 'manual' && i.cls !== 'na' ? `<small class="mute">확인 부위: ${esc(i.look)}</small>` : ''}</div>
+        ${staff ? `<div class="as noprint">${i.cls === 'na' ? '' : `<select data-k="${i.k}" aria-label="${esc(i.name)} 트레이너 판정"><option value="">${i.src === 'ai' ? 'AI 판정 사용' : '트레이너 판정'}</option>${i.opts.map(o => `<option value="${o.v}" ${t.manual?.[i.k] === o.v ? 'selected' : ''}>${esc(o.t)}</option>`).join('')}</select>`}</div>` : ''}</div>`).join('')}</div>`;
     }).join('');
   };
-  drawItems('all');
-  $('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('#tabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawItems(b.dataset.f); };
+  drawAlign('front');
+  $('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('#tabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawAlign(b.dataset.f); };
+  $('#shr').onclick = () => shareResult(m, t, A);
   $('#back').onclick = () => go(isMember() ? { name: 'home' } : { name: 'member', id });
-  $('#prt').onclick = () => { try { window.print(); } catch { toast('이 화면에서는 인쇄가 막혀 있어요.'); } };
-  if (isMember()) return;
-  $('#re').onclick = () => go({ name: 'capture', id });
   $('#prt').onclick = () => { try { window.print(); } catch { toast('이 화면에서는 인쇄가 막혀 있어요. 앱을 브라우저에서 직접 열면 인쇄할 수 있어요.'); } };
+  if (!staff) return;
+  $('#align').onchange = async e => {
+    const s = e.target.closest('select[data-k]'); if (!s) return;
+    const tab = $('#tabs .on')?.dataset.f || 'front', y = window.scrollY;
+    t.manual = { ...(t.manual || {}) }; if (s.value) t.manual[s.dataset.k] = s.value; else delete t.manual[s.dataset.k];
+    s.disabled = true;
+    try { await updateTest(m, t); if (ti === m.tests.length - 1) await refreshSummary(m); } catch (err) { console.error(err); toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.'); s.disabled = false; return; }
+    await viewResult(id, tid); window.scrollTo(0, y);
+    const b = $(`#tabs [data-f="${tab}"]`); if (b && tab !== 'front') b.click();
+  };
+  $('#re').onclick = () => go({ name: 'capture', id });
   $('#edit').onclick = () => editTest(m, t);
   let tm; $('#memo').oninput = e => { clearTimeout(tm); $('#ms').textContent = '저장 중…'; tm = setTimeout(async () => { t.memo = e.target.value; await updateTest(m, t); $('#ms').textContent = '저장됨'; }, 600); };
 }
@@ -943,20 +937,20 @@ async function viewResult(id, tid) {
 function editTest(m, t) {
   const d = document.createElement('div'); d.className = 'modal';
   const vs = Object.keys(t.views);
-  d.innerHTML = `<div style="width:min(980px,100%)"><h2>점 위치 고치기</h2><p class="mute" style="font-size:13px;margin-top:0">점을 끌어서 관절 위치를 맞추면 점수가 다시 계산돼요.</p><div class="slots">${vs.map(v => `<div class="slot" data-v="${v}"><b>${VIEWS[v]}</b><div class="cv"></div></div>`).join('')}</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="ghost" id="cx">취소</button><button class="pri" id="ok">저장</button></div></div>`;
+  d.innerHTML = `<div style="width:min(980px,100%)"><h2>점 위치 고치기</h2><p class="mute" style="font-size:13px;margin-top:0">점을 끌어서 관절 위치를 맞추면 판정이 다시 계산돼요. 옮긴 점은 확인된 점으로 처리돼요.</p><div class="slots">${vs.map(v => `<div class="slot" data-v="${v}"><b>${VIEWS[v]}</b><div class="cv"></div></div>`).join('')}</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="ghost" id="cx">취소</button><button class="pri" id="ok">저장</button></div></div>`;
   document.body.append(d);
-  const copy = JSON.parse(JSON.stringify(Object.fromEntries(vs.map(v => [v, t.views[v].pts]))));
+  const copy = JSON.parse(JSON.stringify(Object.fromEntries(vs.map(v => [v, t.views[v].pts])))), moved = {};
   for (const slot of d.querySelectorAll('.slot')) {
     const v = slot.dataset.v, cv = document.createElement('canvas'); slot.querySelector('.cv').append(cv); let img, drag = null;
     const vd = t.views[v];
     loadImg(vd.img).then(i => { img = i; drawPose(cv, img, v, copy[v], { edit: true }); });
     const pos = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, sc: r.width }; };
     cv.onpointerdown = e => { const p = pos(e); let best, bd = 1e9; for (const [k, q] of Object.entries(copy[v])) { const dd = Math.hypot((q.x - p.x) * p.sc, (q.y - p.y) * p.sc * vd.h / vd.w); if (dd < bd) { bd = dd; best = k; } } if (bd < 30) { drag = best; cv.setPointerCapture(e.pointerId); } };
-    cv.onpointermove = e => { if (!drag) return; const p = pos(e); copy[v][drag] = { x: Math.max(0, Math.min(1, p.x)), y: Math.max(0, Math.min(1, p.y)) }; drawPose(cv, img, v, copy[v], { edit: true, active: drag }); };
+    cv.onpointermove = e => { if (!drag) return; const p = pos(e); copy[v][drag] = { x: Math.max(0, Math.min(1, p.x)), y: Math.max(0, Math.min(1, p.y)) }; (moved[v] ||= new Set()).add(drag); drawPose(cv, img, v, copy[v], { edit: true, active: drag }); };
     cv.onpointerup = cv.onpointercancel = () => { drag = null; img && drawPose(cv, img, v, copy[v], { edit: true }); };
   }
   d.querySelector('#cx').onclick = () => d.remove();
-  d.querySelector('#ok').onclick = async () => { for (const v of vs) t.views[v].pts = copy[v]; await updateTest(m, t); await refreshSummary(m); d.remove(); render(); };
+  d.querySelector('#ok').onclick = async () => { for (const v of vs) { t.views[v].pts = copy[v]; if (t.views[v].chk && moved[v]) t.views[v].chk = t.views[v].chk.filter(k => !moved[v].has(k)); } await updateTest(m, t); await refreshSummary(m); d.remove(); render(); };
 }
 
 /* ---------------- QR로 열었을 때 설치 안내 (?install) ---------------- */

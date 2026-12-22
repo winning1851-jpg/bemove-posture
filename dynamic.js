@@ -1,5 +1,5 @@
 // 동작 분석: 오버헤드 스쿼트 5회, 한발서기 10초 (영상 → 프레임별 자세 인식)
-import { loadPoser, loadImg } from './analysis.js?v=17';
+import { loadPoser, loadImg } from './analysis.js?v=20';
 
 const deg = r => r * 180 / Math.PI;
 const r1 = v => Math.round(v * 10) / 10;
