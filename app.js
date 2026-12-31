@@ -1,11 +1,11 @@
 // 비무브짐 천곡점 체형분석기 · 로그인/클라우드 버전
-import { detectPose, normalizePhoto, $, esc, VIEWS, today, uid, toast, loadPoser, quality, drawPose, loadImg } from './analysis.js?v=22';
-import { assess, drawCls, CLS, PATS, MUS, FIND, anatomyPair } from './assess.js?v=22';
-import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=22';
+import { detectPose, normalizePhoto, $, esc, VIEWS, today, uid, toast, loadPoser, quality, drawPose, loadImg } from './analysis.js?v=24';
+import { assess, drawCls, CLS, PATS, MUS, FIND, anatomyPair } from './assess.js?v=24';
+import { analyzeOHS, analyzeSLS, dynHtml } from './dynamic.js?v=24';
 import * as F from './mp/fb.js';
-import { firebaseConfig } from './firebase-config.js?v=22';
-import { HERO_SVG } from './hero.js?v=22';
-import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=22';
+import { firebaseConfig } from './firebase-config.js?v=24';
+import { HERO_SVG } from './hero.js?v=24';
+import { LOGO_MARK, LOGO_FULL, PUSH_BEYOND } from './logo.js?v=24';
 
 const app = $('#app');
 const EMU = new URLSearchParams(location.search).has('emu'); // 로컬 테스트용
@@ -746,7 +746,7 @@ async function viewCapture(id) {
       if (v === 'bend') { draft.views[v] = { img: img.src, w: img.naturalWidth, h: img.naturalHeight, pts: defaultPts(v) }; toast('등굽힘: 두 점을 등 양쪽에서 가장 높이 솟은 곳에 맞춰 주세요.', 5000); redraw(); updMini(); refreshSave(); return; }
       try {
         const r = await detectPose(hi || img, v);
-        if (r) { pts = r.pts; check = r.check; ai = { lowVis: Math.round(r.lowVis * 100) / 100, cut: !!r.cut }; }
+        if (r) { pts = r.pts; check = r.check; ai = { lowVis: Math.round(r.lowVis * 100) / 100, cut: !!r.cut, sv: 1 }; }
       } catch (e) { console.error(e); }
       if (!pts) { pts = defaultPts(v); ai = { none: true }; }
       draft.views[v] = { img: img.src, w: img.naturalWidth, h: img.naturalHeight, pts, ...(ai ? { ai } : {}) };

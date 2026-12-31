@@ -161,7 +161,9 @@ async function detectPose(src, view) {
   // 어긋남(여러 번 인식한 점끼리의 차이)과 가시도 → 확인 필요한 점
   const spread = {};
   for (const k of Object.keys(pts)) spread[k] = Math.max(...use.map(p => Math.hypot((p[k].x - pts[k].x) * W, (p[k].y - pts[k].y) * H))) / H;
-  const lowVis = Math.min(...visScore.map(lm => Math.min(...[11, 12, 23, 24, 25, 26, 27, 28].map(i => lm[i].visibility ?? 1))));
+  // 옆모습은 반대쪽 관절이 몸에 가려지는 게 정상이므로 카메라 쪽(잘 보이는 쪽) 관절만 본다
+  const pairs = [[11, 12], [23, 24], [25, 26], [27, 28]];
+  const lowVis = Math.min(...visScore.map(lm => Math.min(...(view === 'side' ? pairs.map(([a, b]) => Math.max(lm[a].visibility ?? 1, lm[b].visibility ?? 1)) : pairs.flat().map(i => lm[i].visibility ?? 1)))));
   const check = Object.keys(pts).filter(k => spread[k] > 0.015);
   const cut = visScore.some(lm => [0, 27, 28].some(i => lm[i].y < 0 || lm[i].y > 1 || lm[i].x < 0 || lm[i].x > 1));
   return { pts, check, lowVis, cut };
@@ -321,7 +323,7 @@ function quality(view, ptsN, w, h, ai) {
   const edge = Object.entries(ptsN).some(([k, q]) => k !== 'nose' && (q.x < 0.005 || q.x > 0.995 || q.y < 0.005 || q.y > 0.995));
   if (edge || ai?.cut) R.push('머리나 발이 사진 밖으로 잘렸어요. 전신이 다 나오게 찍어 주세요');
   if (ai?.none) R.push('AI가 사람을 찾지 못했어요. 밝은 곳에서 전신이 나오게 다시 찍어 주세요');
-  else if (ai && ai.lowVis != null && ai.lowVis < 0.35) R.push('가려진 관절이 있어요 (팔·옷·물건). 팔을 몸에서 살짝 떼고 몸에 붙는 옷으로 찍어 주세요');
+  else if (ai && ai.lowVis != null && ai.lowVis < 0.35 && (view !== 'side' || ai.sv)) R.push('가려진 관절이 있어요 (팔·옷·물건). 팔을 몸에서 살짝 떼고 몸에 붙는 옷으로 찍어 주세요');
   return { ok: !R.length, reasons: R };
 }
 
